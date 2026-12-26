@@ -41,23 +41,32 @@ int main() {
     CHECK(g.t[0].state == WAIT, "after the burst it waits"); g.nextSpawn = g.time; for (int s = 0; s < 600; ++s) step(g, pl, cam, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid);
     int back = -1; for (int i = 0; i < MAXT; ++i) if (g.t[i].state == IDLE) back = i;
     CHECK(back >= 0 && g.t[back].hits == 0, "a target is back at a spawn zone with 0 hits"); (void)t0; (void)bursts; }
-  // 4. after the first tag the target flees and releases puffs; a puff stops within ~PUFF_DIST and lives PUFF_LIFE seconds
-  { Game g; resetGame(g, 9); g.nextSpawn = 1e9f; Target &t = g.t[0]; t = Target(); t.state = EVADE; t.hits = 1; t.pos = {90, 0, 30}; t.puffCd = 0; t.goalAlt = 30;
-    float maxd = 0; int made = 0; float firstSeen = -1, lastSeen = -1; V3 start = {0, 0, 0};
-    for (float s = 0; s < 14; s += 0.01f) { step(g, pl, cam, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); int alive = 0; for (auto &p : g.p) if (p.alive) { ++alive; if (firstSeen < 0) { firstSeen = s; start = p.pos; } float d = len(sub(p.pos, start)); (void)d; } if (alive) { lastSeen = s; made = alive > made ? alive : made; }
-      // the player stays away from the puffs here: move the drone out of the way
-      pl.pos = {-500, 500, 30}; }
-    CHECK(made >= 3, "a fan of puffs is released (%d at once)", made); CHECK(firstSeen >= 0, "puffs exist"); (void)maxd; (void)lastSeen;
-    // a lone puff: speed falls and it stops
-    Game h; resetGame(h, 2); h.nextSpawn = 1e9f; Puff &p = h.p[0]; p.alive = true; p.pos = {0, 0, 30}; p.vel = {PUFF_V0, 0, 0}; p.life = PUFF_LIFE; pl.pos = {-500, 500, 30}; Cam c2 = chaseCam(pl);
-    float stopAt = -1, dist = 0; for (float s = 0; s < 9 && p.alive; s += 0.01f) { step(h, pl, c2, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); if (p.stopped && stopAt < 0) { stopAt = s; dist = p.pos.x; } }
-    CHECK(stopAt > 0 && dist > 25 && dist < 55, "the puff stops after about %.0f m (got %.1f m at %.1f s)", PUFF_DIST, dist, stopAt);
-    CHECK(!p.alive, "the puff is gone after its %.0f s life", PUFF_LIFE); }
+  // 4. the enemy fires a RING: RING_N orbs on one circle, perpendicular to the line to the player, centred on the enemy, widening as it flies
+  { Game g; resetGame(g, 9); g.nextSpawn = 1e9f; Target &t = g.t[0]; t = Target(); t.state = EVADE; t.hits = 1; t.pos = {120, 0, 30}; t.puffCd = 0; t.goalAlt = 30; pl.pos = {0, 0, 30};
+    int made = 0; V3 c0 = {0, 0, 0}; float rad0 = 0, planeErr = 0; bool got = false;
+    for (float s = 0; s < 3 && !got; s += 0.01f) { step(g, pl, cam, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); made = 0; for (auto &p : g.p) if (p.alive) ++made; if (made >= RING_N) got = true; }   // the player is 120 m away: inside the 20..200 m firing window
+    CHECK(made == RING_N, "one ring is RING_N = %d orbs (got %d)", RING_N, made);
+    V3 cen = {0, 0, 0}; int k = 0; for (auto &p : g.p) if (p.alive) { cen = add(cen, p.pos); ++k; } if (k) cen = sc(cen, 1.0f / k);
+    float rmin = 1e9f, rmax = 0; V3 ax = unit(sub(pl.pos, t.pos)); for (auto &p : g.p) if (p.alive) { float r = len(sub(p.pos, cen)); rmin = fminf(rmin, r); rmax = fmaxf(rmax, r); planeErr = fmaxf(planeErr, fabsf(fl::dot(sub(p.pos, cen), ax))); }
+    CHECK(rmax - rmin < 0.05f, "all orbs sit on one circle (radius %.3f .. %.3f)", rmin, rmax); CHECK(planeErr < 0.3f, "the circle is flat, across the line to the player (off-plane %.3f m)", planeErr); (void)c0; (void)rad0;
+    // it widens while it flies
+    Game h = g; float r1 = 0; for (auto &p : h.p) if (p.alive) { r1 = p.rad; break; } for (int i = 0; i < 100; ++i) step(h, pl, cam, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); float r2 = 0; for (auto &p : h.p) if (p.alive) { r2 = p.rad; break; }
+    CHECK(r2 > r1 + 1.0f, "the circle widens (radius %.2f -> %.2f after 1 s)", r1, r2); }
+  // 4b. the hole in the middle is a way through: a drone sitting on the ring's axis is never hit, one on the ring itself is
+  { Game g; resetGame(g, 4); g.nextSpawn = 1e9f; fl::Drone d; d.pos = {60, 0, 30}; Cam c = chaseCam(d);
+    Target &t = g.t[0]; t = Target(); t.state = EVADE; t.hits = 1; t.pos = {0, 0, 30}; t.puffCd = 0; t.goalAlt = 30; t.vel = {0, 0, 0};
+    for (float s = 0; s < 6; s += 0.002f) { step(g, d, c, false, 0.002f, 2000, ZONES, 3, flatGround, noSolid); t.pos = {0, 0, 30}; if (g.lives < LIVES) break; }
+    CHECK(g.lives == LIVES, "the drone in the centre of the ring is not hit (lives %d)", g.lives);
+    Game h; resetGame(h, 5); h.nextSpawn = 1e9f; fl::Drone d2; d2.pos = {60, 0, 30}; Cam c2 = chaseCam(d2); Target &t2 = h.t[0]; t2 = Target(); t2.state = EVADE; t2.hits = 1; t2.pos = {0, 0, 30}; t2.puffCd = 0; t2.goalAlt = 30;
+    bool hit = false; for (float s = 0; s < 6 && !hit; s += 0.002f) { step(h, d2, c2, false, 0.002f, 2000, ZONES, 3, flatGround, noSolid); t2.pos = {0, 0, 30};
+      float rr = 0; for (auto &p : h.p) if (p.alive) { rr = p.rad; break; }   // keep the drone ON the ring: slide it to the circle of the orbs, in front of the orbs' side
+      if (rr > 0) { for (auto &p : h.p) if (p.alive) { d2.pos = {p.pos.x, p.pos.y, p.pos.z}; break; } } hit = h.lives < LIVES; }
+    CHECK(hit, "a drone placed on an orb loses a life"); }
   // 5. lives: a puff touching the drone costs a life, with a short grace period; at 0 lives the run is over
   { Game g; resetGame(g, 3); g.nextSpawn = 1e9f; fl::Drone d; d.pos = {0, 0, 30}; Cam c = chaseCam(d);
-    g.p[0].alive = true; g.p[0].stopped = true; g.p[0].pos = {0.5f, 0, 30}; g.p[0].life = 5; g.p[1].alive = true; g.p[1].stopped = true; g.p[1].pos = {0.4f, 0, 30}; g.p[1].life = 5;
-    step(g, d, c, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); CHECK(g.lives == 2, "one puff = one life (lives %d)", g.lives); CHECK(!g.p[0].alive || !g.p[1].alive, "the puff that touched is used up");
-    CHECK(g.p[0].alive != g.p[1].alive, "only one puff counted inside the grace period"); }
+    for (int i = 0; i < 2; ++i) { Puff &o = g.p[i]; o.alive = true; o.life = 5; o.c = {0.5f - 0.1f * i, 0, 30}; o.u = {0, 1, 0}; o.v = {0, 0, 1}; o.rad = 0; o.ang = 0; o.vel = {0, 0, 0}; o.pos = o.c; }   // two orbs on the drone at once: still only one life
+    step(g, d, c, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); CHECK(g.lives == 2, "one orb = one life (lives %d)", g.lives); CHECK(!g.p[0].alive || !g.p[1].alive, "the orb that touched is used up");
+    CHECK(g.p[0].alive != g.p[1].alive, "only one orb counted inside the grace period"); }
   // 6. the speed of a tag round is only a little more than a fleeing target
   CHECK(MIS_SPEED == 38.0f && PUFF_V0 == 42.0f, "tag round 38 m/s and puffs 42 m/s (twice the first design)");
   { float R = MIS_SPEED / MIS_TURN; CHECK(R < 12.0f, "homing turn radius %.1f m is tight enough to catch a 14 m/s target", R); CHECK(MIS_SPEED * MIS_LIFE >= RANGE_MAX * 0.95f && MIS_SPEED * MIS_LIFE < RANGE_MAX * 1.1f, "a round flies about as far as the lock range (%.0f m vs %.0f m)", MIS_SPEED * MIS_LIFE, RANGE_MAX); }
@@ -65,7 +74,7 @@ int main() {
   { Game g; resetGame(g, 4); g.nextSpawn = 1e9f; step(g, pl, cam, true, 0.01f, 2000, ZONES, 3, flatGround, noSolid); int n1 = 0; for (auto &m : g.m) n1 += m.alive; step(g, pl, cam, true, 0.01f, 2000, ZONES, 3, flatGround, noSolid); int n2 = 0; for (auto &m : g.m) n2 += m.alive;
     CHECK(n1 == 1 && n2 == 1, "second press during reload does nothing (%d, %d)", n1, n2); for (int s = 0; s < 205; ++s) step(g, pl, cam, false, 0.01f, 2000, ZONES, 3, flatGround, noSolid); step(g, pl, cam, true, 0.01f, 2000, ZONES, 3, flatGround, noSolid); int n3 = 0; for (auto &m : g.m) n3 += m.alive; CHECK(n3 == 2, "ready again after 2 s (%d)", n3); }
   // 8. JSON fits and parses as expected in size
-  { Game g; resetGame(g, 8); for (int i = 0; i < MAXT; ++i) { g.t[i].state = EVADE; g.t[i].pos = {123.4f, -567.8f, 90.1f}; } for (auto &p : g.p) { p.alive = true; p.pos = {123.4f, -567.8f, 90.1f}; } for (auto &m : g.m) { m.alive = true; m.pos = {-1234.5f, -1234.5f, 123.4f}; m.vel = {-38.0f, -38.0f, -12.5f}; } char buf[1000]; int n = pack(g, buf, sizeof buf); printf("packed state, worst case (3 targets, 18 puffs, %d rounds): %d bytes\n", MAXM, n); CHECK(n < 960 && buf[n - 1] == '}', "state JSON fits the buffer (%d bytes)", n);
+  { Game g; resetGame(g, 8); for (int i = 0; i < MAXT; ++i) { g.t[i].state = EVADE; g.t[i].pos = {123.4f, -567.8f, 90.1f}; } for (auto &p : g.p) { p.alive = true; p.pos = {123.4f, -567.8f, 90.1f}; } for (auto &m : g.m) { m.alive = true; m.pos = {-1234.5f, -1234.5f, 123.4f}; m.vel = {-38.0f, -38.0f, -12.5f}; } char buf[1000]; int n = pack(g, buf, sizeof buf); printf("packed state, worst case (3 targets, %d ring orbs, %d rounds): %d bytes\n", MAXP, MAXM, n); CHECK(n < 960 && buf[n - 1] == '}', "state JSON fits the buffer (%d bytes)", n);
     int rounds = 0; for (int i = 0; i + 3 < n; ++i) if (buf[i] == '[' && buf[i + 1] >= '0' && buf[i + 1] <= '9' && buf[i + 2] == ',' ) ++rounds; (void)rounds; }
   // 9. several rounds can be in the air at once: fire every 2 s for 10 s, none is refused
   { Game g; resetGame(g, 6); g.nextSpawn = 1e9f; int fired = 0; for (int k = 0; k < 6; ++k) { for (int s = 0; s < 201; ++s) step(g, pl, cam, false, 0.01f, 5000, ZONES, 3, flatGround, noSolid); int before = 0; for (auto &m : g.m) before += m.alive; step(g, pl, cam, true, 0.01f, 5000, ZONES, 3, flatGround, noSolid); int after = 0; for (auto &m : g.m) after += m.alive; if (after > before) ++fired; }

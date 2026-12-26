@@ -13,7 +13,7 @@
 #include "Flight.h"
 namespace pr {
 using fl::V3; using fl::len;
-constexpr int MAXT = 3, MAXM = 6, MAXP = 18, T_HITS = 4, LIVES = 3;   // MAXM 6: a round lives 10.5 s and the reload is 2 s, so up to 6 can be in the air
+constexpr int MAXT = 3, MAXM = 6, MAXP = 25, T_HITS = 4, LIVES = 3, RING_N = 5;   // MAXP: up to 5 rings of RING_N orbs in the air at once (about 28 bytes each in the page packet: 25 orbs = 700 of the 1500)   // MAXM 6: a round lives 10.5 s and the reload is 2 s, so up to 6 can be in the air
 constexpr float LOCK_T = 3.0f, RANGE_MIN = 10.0f, RANGE_MAX = 400.0f;   // lock-on distance: a target up to 400 m away can be locked
 // The lock box is fixed to the DRONE: it is a window of angles around the direction the drone's nose points (heading + pitch), so it turns, tilts and climbs with the drone.
 // Half size in radians (about 11 and 8 degrees). Its centre is the nose direction raised by BOX_UP so that on the screen it sits just above the drone.
@@ -22,9 +22,12 @@ constexpr float F_OVER_H = 0.9f, TILT = 0.22f, CYF = 0.40f;               // the
 // Tag rounds and foam puffs fly twice as fast as first designed (38 and 42 m/s). A homing round must still be able to turn onto a fleeing target, so its turn rate is raised too
 // (rate ~ speed / turn radius: 4.4 rad/s gives a 8.6 m radius, tighter than a 14 m/s target can dodge), and its life is 10.5 s so a round flies up to about 400 m, as far as the lock-on range.
 constexpr float MIS_SPEED = 38.0f, MIS_TURN = 4.4f, MIS_LIFE = 10.5f, RELOAD = 2.0f;
-constexpr float T_CRUISE = 7.5f, T_FLEE = 14.0f, T_R = 1.4f, M_R = 0.45f, P_R = 1.1f, PL_R = 0.6f;
-constexpr float PUFF_COOL = 6.0f, PUFF_LIFE = 7.0f, PUFF_V0 = 42.0f, PUFF_DIST = 38.0f,   // puffs start at 42 m/s and still stop after about 38 m (the braking is scaled with the speed)
+constexpr float T_CRUISE = 7.5f, T_FLEE = 14.0f, T_R = 1.4f, M_R = 0.45f, P_R = 1.4f, PL_R = 0.6f;
+constexpr float PUFF_COOL = 5.0f, PUFF_LIFE = 8.0f, PUFF_V0 = 42.0f, PUFF_DIST = 38.0f,   // puffs start at 42 m/s and still stop after about 38 m (the braking is scaled with the speed)
    BURST_T = 1.6f, WAIT_T = 3.5f;
+// The enemy's attack is a RING: RING_N energy orbs on a circle round the enemy, in the plane across the line to the player, flying at the player's position of the moment while the circle grows.
+// The circle starts RING_R0 wide and widens at RING_GROW m/s, so by the time it reaches the player it is far wider than the drone: the player has to be INSIDE the hole to be safe.
+constexpr float RING_SPEED = 18.0f, RING_R0 = 2.0f, RING_GROW = 1.6f, RING_LIFE = 9.0f;
 enum State : uint8_t { IDLE = 0, EVADE = 1, BURST = 2, WAIT = 3 };
 inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 inline uint32_t xr(uint32_t &s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
@@ -37,7 +40,7 @@ inline V3 crossv(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * 
 
 struct Target { uint8_t state = WAIT; int hits = 0; V3 pos, vel; float yaw = 0, timer = 2.0f, puffCd = 0, flash = 0, goalAlt = 22, phase = 0, homeX = 0, homeY = 0; int zone = 0; };
 struct Round { bool alive = false; V3 pos, vel; int target = -1; float life = 0; };
-struct Puff { bool alive = false, stopped = false; V3 pos, vel; float life = 0; };
+struct Puff { bool alive = false, stopped = false; V3 pos, vel; float life = 0; V3 c, u, v; float ang = 0, rad = 0; };   // an orb of a ring: pos = c + rad*(cos(ang)*u + sin(ang)*v); the ring centre c flies along vel
 struct Game {
   Target t[MAXT]; Round m[MAXM]; Puff p[MAXP];
   int lives = LIVES; float reload = 0, invuln = 0, time = 0, nextSpawn = 8.0f; bool down = false;
@@ -104,9 +107,10 @@ inline void step(Game &g, const fl::Drone &pl, const Cam &cam, bool fire, float 
       if (boxOffset(pl, t.pos, daz, del, dp) && fabsf(daz) < BOX_AZ * 2.2f && fabsf(del) < BOX_EL * 2.2f) { evade = add(sc(side, daz >= 0 ? -1.5f : 1.5f), {0, 0, del > 0 ? -0.3f : 0.3f}); }   // step out of the lock box (sideways, away from its centre)
       want = add(add(away, sc(side, 0.4f * sgn)), evade); speed = T_FLEE; if (dist > 320) speed = T_CRUISE;
       t.puffCd -= dt;
-      if (t.puffCd <= 0 && dist < 160 && dist > 16 && !g.down) {   // a fan of three slow foam puffs behind it, toward the player
-        V3 back = unit(toP); V3 sd = unit(crossv(back, {0, 0, 1})); int made = 0;
-        for (int k = -1; k <= 1 && made < 3; ++k) for (auto &p : g.p) if (!p.alive) { p.alive = true; p.stopped = false; p.life = PUFF_LIFE; p.pos = t.pos; p.vel = sc(unit(add(back, sc(sd, 0.2f * k))), PUFF_V0); ++made; break; }
+      if (t.puffCd <= 0 && dist < 200 && dist > 20 && !g.down) {   // fire a ring of orbs toward the player
+        V3 back = unit(toP), up0 = fabsf(back.z) > 0.95f ? V3{1, 0, 0} : V3{0, 0, 1}, u = unit(crossv(back, up0)), v = unit(crossv(back, u)); int made = 0;
+        for (int k = 0; k < RING_N; ++k) for (auto &p : g.p) if (!p.alive) { p.alive = true; p.stopped = false; p.life = RING_LIFE; p.c = t.pos; p.u = u; p.v = v; p.ang = 6.2831853f * k / RING_N; p.rad = RING_R0;
+            p.vel = sc(back, RING_SPEED); p.pos = add(p.c, add(sc(u, cosf(p.ang) * p.rad), sc(v, sinf(p.ang) * p.rad))); ++made; break; }
         t.puffCd = PUFF_COOL; }
     }
     if (fabsf(t.pos.x) > half - 50 || fabsf(t.pos.y) > half - 50) want = add(want, unit({-t.pos.x, -t.pos.y, 0}));   // stay inside the map
@@ -139,10 +143,12 @@ inline void step(Game &g, const fl::Drone &pl, const Cam &cam, bool fire, float 
       m.alive = false; ++t.hits; ++g.tags; t.flash = 0.35f; t.state = EVADE; t.puffCd = fminf(t.puffCd, 1.5f); event(g, 2);
       if (t.hits >= T_HITS) { t.state = BURST; t.timer = BURST_T; t.vel = V3{}; ++g.completed; event(g, 3); if (g.lockIdx == i) { g.lockIdx = -1; g.locked = false; g.lockT = 0; } }
       break; } }
-  // ---- foam puffs: slow down, stop after about PUFF_DIST metres, linger until their life is over ----
+  // ---- ring orbs: the ring centre flies straight, the circle widens; an orb ends on a wall or the ground, or when its life is over. A ring orb touching the drone costs a life. ----
   for (auto &p : g.p) { if (!p.alive) continue; p.life -= dt; if (p.life <= 0) { p.alive = false; continue; }
-    if (!p.stopped) { float k = PUFF_V0 / PUFF_DIST, sp = len(p.vel) * expf(-k * dt); if (sp < 0.8f) { p.stopped = true; p.vel = V3{}; } else p.vel = sc(unit(p.vel), sp);
-      V3 np = add(p.pos, sc(p.vel, dt)); if (solid(np.x, np.y, np.z) || np.z < ground(np.x, np.y)) { p.stopped = true; p.vel = V3{}; } else p.pos = np; }
+    p.c = add(p.c, sc(p.vel, dt)); p.rad += RING_GROW * dt;
+    V3 np = add(p.c, add(sc(p.u, cosf(p.ang) * p.rad), sc(p.v, sinf(p.ang) * p.rad)));
+    if (solid(np.x, np.y, np.z) || np.z < ground(np.x, np.y)) { p.alive = false; continue; }
+    p.pos = np;
     if (!pl.crashed && !g.down && g.invuln <= 0 && len(sub(pl.pos, p.pos)) < P_R + PL_R) { p.alive = false; --g.lives; g.invuln = 1.2f; event(g, 4); if (g.lives <= 0) g.down = true; } }
 }
 // ---- what the page needs, as JSON text: compact numbers, fixed slots so the page can interpolate between packets ----
@@ -152,7 +158,7 @@ inline int pack(const Game &g, char *buf, int cap) {
   n += snprintf(buf + n, cap - n, "],\"M\":[");
   { bool first = true; for (int i = 0; i < MAXM && n < cap - 80; ++i) { const Round &m = g.m[i]; if (!m.alive) continue; n += snprintf(buf + n, cap - n, "%s[%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f]", first ? "" : ",", i, m.pos.x, m.pos.y, m.pos.z, m.vel.x, m.vel.y, m.vel.z); first = false; } }
   n += snprintf(buf + n, cap - n, "],\"P\":[");
-  { bool first = true; for (int i = 0; i < MAXP && n < cap - 40; ++i) { const Puff &p = g.p[i]; if (!p.alive) continue; n += snprintf(buf + n, cap - n, "%s[%d,%.1f,%.1f,%.1f,%d]", first ? "" : ",", i, p.pos.x, p.pos.y, p.pos.z, p.stopped ? 1 : 0); first = false; } }
+  { bool first = true; for (int i = 0; i < MAXP && n < cap - 40; ++i) { const Puff &p = g.p[i]; if (!p.alive) continue; n += snprintf(buf + n, cap - n, "%s[%.0f,%.0f,%.0f]", first ? "" : ",", p.pos.x, p.pos.y, p.pos.z); first = false; } }
   n += snprintf(buf + n, cap - n, "]}");
   return n < cap ? n : cap - 1;
 }

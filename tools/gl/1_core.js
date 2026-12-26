@@ -21,23 +21,40 @@ in vec3 vW;in vec3 vCol;out vec4 o;
 uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
 `+GPAL+`
 void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
- float dist=length(vW-uCam),l,fog;vec3 c;
- if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));}else c=vCol;
+ float dist=length(vW-uCam),l,fog;vec3 c;float nf=1.-smoothstep(120.,1100.,dist);nf*=nf;   // nf: how much night light survives at this distance
+ if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));
+  if(uNeon>0.){vec2 fc=fract(t*sz);float hf=fc.x>=fc.y?0.:1.;vec2 cl=floor(vW.xy/9.);float hh=sin(cl.x*12.9898+cl.y*78.233+hf*37.719)*43758.5453;c*=0.82+0.36*fract(hh);}}else c=vCol;
  if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
  else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
- if(uMode==3){o=vec4(mix(uSky,c*(1.35+0.4*uNeon),clamp(uNight*1.4,0.,1.)),1.);if(uRetro==1)o.rgb=retro(o.rgb);return;}   // emissive: lamps, signs, neon
+ if(uMode==6){   // sea surface: vCol.r = depth of the bed below this point (0 = at the shore, 1 = 40 m deep)
+  float dep=vCol.r;vec3 shallow=vec3(.20,.62,.78),deepc=vec3(.03,.14,.30);if(uNeon>0.){shallow=vec3(.12,.42,.62);deepc=vec3(.02,.06,.20);}
+  vec3 wc0=mix(shallow,deepc,smoothstep(0.,.35,dep));float rip0=0.5+0.5*sin(vW.x*0.09+vW.y*0.07+vW.z)*sin(vW.x*0.05-vW.y*0.11);wc0=mix(wc0*uLight,uSky,fog*0.8)+vec3(.03,.06,.1)*rip0*uLight.g;
+  if(uNight>0.)wc0=mix(wc0,wc0*0.55+vec3(0.,.02,.05),uNight);
+  o=vec4(wc0,clamp(smoothstep(0.,.05,dep)*(0.55+0.4*smoothstep(0.,.3,dep)),0.,0.95));return;}
+ if(uMode==60){   // (old flat version, unused): sky colour tint by distance + a slow ripple; deeper water = more opaque. The bed is not known here, so opacity grows with the viewing distance.
+  float rip=0.5+0.5*sin(vW.x*0.09+vW.y*0.07+vW.z)*sin(vW.x*0.05-vW.y*0.11);vec3 wc=mix(c*uLight*0.9,uSky,fog*0.8)+vec3(.03,.06,.1)*rip*uLight.g;
+  if(uNight>0.)wc=mix(wc,wc*0.55+vec3(.0,.02,.05),uNight);
+  o=vec4(wc,clamp(0.7+0.2*rip+fog*0.2,0.,0.92));return;}
+ if(uMode==5){o=vec4(c*uNight*(1.-fog),1.);return;}   // lamp light on the ground: added to the colour below (blend ONE,ONE), fades with distance
+ if(uMode==3||uMode==4){float gain=uMode==4?2.1:(1.35+0.4*uNeon);vec3 em=min(c*gain,vec3(1.))*mix(1.,nf,0.92);o=vec4(mix(uSky,em,clamp(uNight*1.4,0.,1.)),1.);if(uRetro==1)o.rgb=retro(o.rgb);return;}   // emissive: lamps, signs, neon
  // Night keeps a floor of light (uLight never goes black: moon / city glow) so the map stays readable; windows, street lamps and neon are added on top.
  vec3 lit=c*l*uLight;
  if(uNight>0.){
-  vec3 sd=floor(vec3(vW.xy*0.4,vW.z*0.3));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
+  vec3 sd=floor(vec3((vW.x+vW.y)*0.55,(vW.x-vW.y)*0.55,vW.z/3.4));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
   float side=1.-smoothstep(0.35,0.7,abs(n.z));
-  if(uMode==2){   // buildings, trees, vehicles: lit windows on walls (a hash of the wall position picks which), warm or cold
-   if(side>0.5&&hsh>0.55)lit+=mix(vec3(1.,.78,.42),vec3(.62,.82,1.),step(0.8,h2))*(0.45+0.5*h2)*uNight;
-   if(uNeon>0.){float nb=step(0.9,hsh)*side;vec3 nc=mix(vec3(1.,.1,.6),vec3(.05,.95,1.),step(0.5,h2));if(h2>0.8)nc=vec3(.7,.2,1.);lit+=nc*nb*1.1*uNight;}}
-  else{   // ground: a pool of light under street lamps every ~22 m along a grid line, a few porch lights on built-up ground
-   vec2 gp=vW.xy/22.;vec2 f=fract(gp)-.5;float lamp=1.-smoothstep(0.,0.3,length(f));float on=step(0.55,hsh);
-   lit+=vec3(1.,.86,.55)*lamp*on*0.5*uNight*(uNeon>0.?0.8:1.);
-   if(uNeon>0.)lit+=vec3(.05,.35,.5)*smoothstep(.2,.5,abs(fract(vW.x/45.)-.5))*0.06*uNight;}}
+  if(uMode==2){   // buildings, trees, vehicles. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
+   // (the cross product of the normal with up), so a wall at any angle has a straight grid - the old (x+y, x-y) grid was only right for walls at 45 degrees.
+   vec2 ax=normalize(vec2(-n.y,n.x));float u=dot(vW.xy,ax);float fl=vW.z/3.4;vec2 gc=vec2(floor(u/2.6),floor(fl));
+   float cell=fract(sin(dot(vec3(gc,floor(dot(vW.xy,vec2(.17,.31)))),vec3(12.9898,78.233,37.719)))*43758.5453),c2=fract(cell*57.31);
+   // fade to the AVERAGE light when a window is smaller than ~2 pixels: far away the pattern would only flicker (that was the TV static). fwidth gives the size of one pixel in world units.
+   float px=max(fwidth(u),fwidth(fl)*3.4);float sharp=1.-smoothstep(0.6,1.6,px);   // 1 near, 0 far
+   float inW=smoothstep(0.12,0.2,fract(u/2.6))*(1.-smoothstep(0.78,0.86,fract(u/2.6)))*smoothstep(0.22,0.3,fract(fl))*(1.-smoothstep(0.66,0.74,fract(fl)));   // the window itself, soft edges
+   float on=step(0.62,cell);vec3 wcol=vec3(1.,.82,.5)*(0.62+0.38*c2);   // warm window light, same on every map
+   float avg=0.38*0.42;   // fraction of lit windows x fraction of the wall a window covers
+   if(side>0.5)lit+=wcol*(on*inW*sharp+avg*(1.-sharp))*uNight*nf;
+   if(uNeon>0.&&side>0.5){float nb=step(0.988,c2)*smoothstep(0.1,0.2,fract(fl))*(1.-smoothstep(0.8,0.9,fract(fl)));vec3 nc=mix(vec3(1.,.1,.6),vec3(.05,.95,1.),step(0.5,fract(cell*13.7)));lit+=nc*(nb*sharp+0.02*(1.-sharp))*0.9*uNight*nf;}}   // rare neon bands
+  }
+ fog=mix(fog,min(1.,fog*1.35+0.1*(1.-nf)),uNight*step(1.5,float(uMode)+0.5)*float(uMode==2));
  vec3 col=mix(lit,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
  if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
 svs:`#version 300 es

@@ -26,8 +26,15 @@ function pxDrawTarget(t,i,now,W,H,hz){const st=t[0];if(st===3)return;const pos=[
  for(let k=0;k<PRX.T_HITS;k++){g.fillStyle=k<t[1]?'#ff5f7e':'rgba(255,255,255,0.35)';g.beginPath();g.arc(c[0]+(k-1.5)*R*0.38,c[1]-R*0.95,Math.max(1.6,R*0.1),0,7);g.fill()}
  const sh=(pxLock(i)===1)?'#7CFF8A':(pxLock(i)===2?'#ffd166':null);if(sh){g.strokeStyle=sh;g.lineWidth=2*RS;g.beginPath();g.rect(c[0]-R*1.4,c[1]-R*0.9,R*2.8,R*1.8);g.stroke()}}
 const pxLock=i=>PX&&PX.li===i?(PX.lk?1:2):0;
-// ---- foam puffs: soft translucent spheres ----
-function pxDrawPuffs(now,W,H){if(!PX)return;for(const p of PX.P){const c=project([p[1],p[2],p[3]],cam,W,H);if(!c)continue;const r=Math.max(2,1.1*0.9*H/c[2]),a=p[4]?0.42:0.55;const gr=g.createRadialGradient(c[0]-r*0.3,c[1]-r*0.3,r*0.1,c[0],c[1],r);gr.addColorStop(0,`rgba(255,245,200,${a+0.2})`);gr.addColorStop(1,`rgba(255,150,70,${a*0.4})`);g.fillStyle=gr;g.beginPath();g.arc(c[0],c[1],r,0,7);g.fill()}}
+// ---- enemy ring: PX.P is the orbs, grouped by RING_N (5) in the order the board fired them. Each orb is a glowing energy ball; a thin ring links the orbs of one ring so the circle reads at a glance. ----
+function pxDrawPuffs(now,W,H){if(!PX||!PX.P.length)return;const N=5,orbs=PX.P,rings=[];
+ for(let i=0;i<orbs.length;i++){const k=Math.floor(i/N);(rings[k]=rings[k]||[]).push(orbs[i])}
+ for(const ring of rings){
+  const pts=ring.map(p=>project([p[0],p[1],p[2]],cam,W,H));
+  if(ring.length===N&&pts.every(Boolean)){g.save();g.lineWidth=Math.max(1,0.0035*H);g.strokeStyle='rgba(255,120,60,0.55)';g.beginPath();pts.forEach((c,i)=>i?g.lineTo(c[0],c[1]):g.moveTo(c[0],c[1]));g.closePath();g.stroke();g.restore()}
+  for(let i=0;i<ring.length;i++){const c=pts[i];if(!c)continue;const r=Math.max(3,1.4*0.9*H/c[2]);
+   const gr=g.createRadialGradient(c[0],c[1],r*0.05,c[0],c[1],r*1.5);gr.addColorStop(0,'rgba(255,255,230,1)');gr.addColorStop(0.35,'rgba(255,190,70,0.95)');gr.addColorStop(0.7,'rgba(255,90,40,0.55)');gr.addColorStop(1,'rgba(255,60,20,0)');
+   g.fillStyle=gr;g.beginPath();g.arc(c[0],c[1],r*1.5,0,7);g.fill()}}}
 // ---- tag rounds: a bright dart with a short tail ----
 function pxDrawRounds(W,H){if(!PX)return;for(const m of PX.M){const e=Math.min(0.12,(performance.now()-pxAt)/1000),p=[m[1]+m[4]*e,m[2]+m[5]*e,m[3]+m[6]*e],c=project(p,cam,W,H);if(!c)continue;const tail=project([p[0]-m[4]*0.12,p[1]-m[5]*0.12,p[2]-m[6]*0.12],cam,W,H);if(tail){g.strokeStyle='rgba(120,220,255,0.7)';g.lineWidth=3*RS;g.beginPath();g.moveTo(tail[0],tail[1]);g.lineTo(c[0],c[1]);g.stroke()}g.fillStyle='#e8fbff';g.beginPath();g.arc(c[0],c[1],Math.max(2,0.25*0.9*H/c[2]),0,7);g.fill()}}
 // ---- screen: lock box [ ], reticle <{+}>, lives, reload ----

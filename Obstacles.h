@@ -23,4 +23,25 @@ template <class G> inline bool touches(float px, float py, float pz, float r, G 
   for (int k = S.cellStart[c]; k < S.cellStart[c + 1]; ++k) { const Box &o = S.b[S.cellItems[k]]; if (hit(o, px, py, pz, groundOf(o.x, o.y), r)) return true; }
   return false;
 }
+// Contact of a sphere with the buildings, treated like the ground: a building is a solid column from the ground up to its roof line.
+// Fills the push-out normal and the penetration depth of the deepest contact. Roof = normal up, wall = normal horizontal.
+template <class G> inline bool contact(float px, float py, float pz, float r, G groundOf, float &nx, float &ny, float &nz, float &depth) {
+  const Set &S = set(); if (!S.b || !S.cellStart) return false;
+  int gx = (int)((px + S.half) / S.cell), gy = (int)((py + S.half) / S.cell); if (gx < 0 || gy < 0 || gx >= S.cells || gy >= S.cells) return false;
+  int c = gy * S.cells + gx; bool found = false; depth = 0;
+  for (int k = S.cellStart[c]; k < S.cellStart[c + 1]; ++k) {
+    const Box &o = S.b[S.cellItems[k]]; float top = groundOf(o.x, o.y) + o.top;
+    float dx = px - o.x, dy = py - o.y, u = dx * o.c + dy * o.s, v = -dx * o.s + dy * o.c;
+    float cu = u < -o.hw ? -o.hw : (u > o.hw ? o.hw : u), cv = v < -o.hd ? -o.hd : (v > o.hd ? o.hd : v);
+    float du = u - cu, dv = v - cv, dz = pz > top ? pz - top : 0.0f, d2 = du * du + dv * dv + dz * dz, lu, lv, lz;   // lu,lv: local push direction
+    if (d2 > 1e-10f) { if (d2 >= r * r) continue; float d = sqrtf(d2); lu = du / d; lv = dv / d; lz = dz / d; if (r - d <= depth) continue; depth = r - d; }
+    else {   // the centre is inside the column: leave by the nearest face
+      float eu = o.hw - fabsf(u), ev = o.hd - fabsf(v), ez = top - pz; lu = lv = lz = 0;
+      if (ez <= eu && ez <= ev) lz = 1; else if (eu <= ev) lu = u < 0 ? -1.0f : 1.0f; else lv = v < 0 ? -1.0f : 1.0f;
+      float e = lz > 0 ? ez : (lu != 0 ? eu : ev); if (e + r <= depth) continue; depth = e + r;
+    }
+    nx = lu * o.c - lv * o.s; ny = lu * o.s + lv * o.c; nz = lz; found = true;
+  }
+  return found;
+}
 }  // namespace obs

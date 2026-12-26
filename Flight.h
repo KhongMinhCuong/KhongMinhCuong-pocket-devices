@@ -22,13 +22,13 @@ inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 // The world lives in World.h (mountains, valley, roads, villages); flight physics only needs its height and slope.
 // Real-map mode: heights come from a gridded city pack (int16 metres above the pack's base level), bilinear, same as the browser's gridAt().
 // The browser adds ~2 m of fine relief on top; the flight model uses the grid only, which is within a couple of metres of what is drawn.
-struct RealGrid { const int16_t *h = nullptr; int n = 0; float half = 0; };
+struct RealGrid { const int16_t *h = nullptr; int n = 0; float half = 0, inv = 1; };   // inv = metres per stored unit (1 for the old maps, 0.1 for decimetres)
 inline RealGrid &realGrid() { static RealGrid g; return g; }
 inline float realHeight(float x, float y) {
   const RealGrid &g = realGrid(); float step = 2 * g.half / (g.n - 1);
   float gx = clampf((x + g.half) / step, 0, g.n - 1.001f), gy = clampf((y + g.half) / step, 0, g.n - 1.001f); int i = (int)gx, j = (int)gy; float fx = gx - i, fy = gy - j;
   float h00 = g.h[j * g.n + i], h10 = g.h[j * g.n + i + 1], h01 = g.h[(j + 1) * g.n + i], h11 = g.h[(j + 1) * g.n + i + 1];
-  return h00 + (h10 - h00) * fx + (h01 - h00) * fy + (h00 - h10 - h01 + h11) * fx * fy;
+  return (h00 + (h10 - h00) * fx + (h01 - h00) * fy + (h00 - h10 - h01 + h11) * fx * fy) * g.inv;
 }
 inline float terrainH(float x, float y) { return realGrid().h ? realHeight(x, y) : wd::terrainHeight(x, y); }
 inline V3 terrainNormal(float x, float y) {
@@ -159,15 +159,29 @@ inline void droneStep(Drone &d, const Command &c, const DroneParams &P, float dt
   float sp = len(d.vel);
   V3 acc = z * (T / P.mass) + V3{0, 0, -G} - d.vel * ((P.c1 + P.c2 * sp) / P.mass);
   d.vel = d.vel + acc * dt; d.pos = d.pos + d.vel * dt;
-  // A building or wall is treated exactly like the ground: touching it at speed, or at a steep tilt, is a crash; a gentle touch on a roof slides like landing.
+  // Buildings behave like the ground. Roof: land on it (slow and level = parked, fast or steep = crash). Wall: touch it gently and the drone slides along it,
+  // hit it faster than crashSpeed and it is a crash. The sphere is pushed out of the building each step, so it never sinks in.
+  float surf = terrainH(d.pos.x, d.pos.y); V3 sn = terrainNormal(d.pos.x, d.pos.y);
   if (obs::set().b) {
     auto gz = [](float x, float y) { return terrainH(x, y); };
     const float R = 0.32f;                                                  // the drone's body is about 0.6 m across
-    if (obs::touches(d.pos.x, d.pos.y, d.pos.z, R, gz)) { d.crashed = true; d.crashTime = 0; d.vel = V3{}; return; }
+    float nx, ny, nz, dep;
+    for (int it = 0; it < 3 && obs::contact(d.pos.x, d.pos.y, d.pos.z, R, gz, nx, ny, nz, dep); ++it) {
+      V3 n = {nx, ny, nz}; float vn = -dot(d.vel, n);
+      d.pos = d.pos + n * dep;                                              // out of the building
+      if (vn > 0) {
+        bool roof = nz > 0.7f;                                              // a roof counts like level ground: also check the tilt; a wall has no tilt rule (the body is upright against it)
+        float tilt = roof ? acosf(clampf(dot(z, n), -1, 1)) : 0.0f;
+        if (vn > P.crashSpeed || tilt > P.crashTilt) { d.crashed = true; d.crashTime = 0; d.vel = V3{}; return; }
+        d.vel = d.vel + n * vn;                                             // slide along the surface
+        d.vel.x *= expf(-(roof ? 6.0f : 2.0f) * dt); d.vel.y *= expf(-(roof ? 6.0f : 2.0f) * dt);
+        if (roof) { d.airborne = false; d.vel.z = d.vel.z < 0 ? 0 : d.vel.z; }
+      }
+    }
   }
-  float gh2 = terrainH(d.pos.x, d.pos.y);
+  float gh2 = surf;
   if (d.pos.z <= gh2) {
-    V3 n = terrainNormal(d.pos.x, d.pos.y);
+    V3 n = sn;
     float vn = -dot(d.vel, n);                                   // approach speed into the ground along its normal
     if (vn > 0) {
       float tilt = acosf(clampf(dot(z, n), -1, 1));

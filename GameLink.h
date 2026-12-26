@@ -99,7 +99,7 @@ void gameTask(void *) {
       if (cityReq != -2) {   // switch world (done inside the flight task so the physics never reads a half-switched grid)
         int cr = cityReq; cityReq = -2; if (cr >= 0 && !mapLoad(cr)) cr = -1;   // not on FAT / no memory: fall back to the countryside
         cityNow = cr; droneReset(gs.drone);
-        if (cr >= 0 && cr < cityCount) { realGrid().h = CITIES_DATA[cr].h; realGrid().n = CITIES_DATA[cr].grid; realGrid().half = CITIES_DATA[cr].half;
+        if (cr >= 0 && cr < cityCount) { realGrid().h = CITIES_DATA[cr].h; realGrid().n = CITIES_DATA[cr].grid; realGrid().half = CITIES_DATA[cr].half; realGrid().inv = 1.0f / CITIES_DATA[cr].hscale;
           gs.drone.pos = {CITIES_DATA[cr].startX, CITIES_DATA[cr].startY, realHeight(CITIES_DATA[cr].startX, CITIES_DATA[cr].startY)}; }
         else realGrid().h = nullptr;
         { obs::Set &S = obs::set();   // buildings of the chosen map are solid; the countryside has none
