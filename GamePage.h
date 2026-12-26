@@ -1,0 +1,940 @@
+#pragma once
+// Drone simulator page: third-person chase camera, pseudo-3D canvas. State arrives over WebSocket at ~30 Hz and is interpolated.
+const char GAME_PAGE[] = R"GAMEPAGE(<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0b1520"><title>Drone</title>
+<style>html,body{margin:0;height:100%;height:100dvh;background:#0b1520;color:#dfe;font:13px system-ui,sans-serif;overflow:hidden}#gl,#c{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;display:block}#c{touch-action:none}
+#hud{position:fixed;left:8px;top:8px;background:#0008;padding:6px 9px;border-radius:6px;line-height:1.5;white-space:pre}
+#bar{position:fixed;right:10px;bottom:10px;width:22px;height:46vh;border:1px solid #9ab;background:#0006}#hov{position:absolute;left:-6px;right:-6px;bottom:50%;border-top:2px dashed #ffd166}#hovt{position:fixed;right:38px;bottom:calc(10px + 23vh);color:#ffd166;font-size:11px}#fill{position:absolute;left:0;right:0;bottom:0;background:#4c8}
+#btn{position:fixed;left:8px;bottom:50px;display:none;flex-wrap:wrap;gap:4px;max-width:min(70vw,560px);background:#0b1520e6;padding:6px;border:1px solid #567;border-radius:8px}#btn.open{display:flex}button{font:inherit;padding:5px 8px;margin:0;background:#234c;color:#dfe;border:1px solid #567;border-radius:6px}#menu{position:fixed;left:8px;bottom:8px;width:36px;height:36px;padding:0;font-size:20px;line-height:1;opacity:.75}#hud{font-size:12px;padding:4px 7px;line-height:1.35}
+#msg{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:34px;color:#f66;text-shadow:0 0 8px #000;display:none}</style></head><body>
+<canvas id="gl"></canvas><canvas id="c"></canvas><div id="hud">Đang kết nối…</div><div id="cred" style="position:fixed;right:6px;top:6px;font-size:10px;opacity:.6;max-width:50vw;text-align:right"></div><div id="bar"><div id="fill"></div><div id="hov"></div></div><div id="hovt">lơ lửng</div><div id="msg">ĐÃ RƠI</div>
+<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: board</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);let ws,S=null,P=null,tS=0,n=0,t0=performance.now(),hz=0;const Q=[],OFFS=[],DELAY=90;   // DELAY is unused now (kept so the test pages that seed Q still load); see Interp
+// INTERP-BEGIN
+// Smooth playback of the board's state packets (tests/interp_test.js drives this exact code).
+// Each packet carries the board send time ts (ms). Wi-Fi delivers them unevenly, so:
+//  1. the playback clock is STEERED, never stepped: its speed changes by a few percent at most, so a packet burst or a new delay estimate cannot make it jump
+//  2. cubic Hermite interpolation: position uses the velocity in each packet, angles use finite-difference tangents, so speed stays continuous across packets
+//  3. a correction filter: if the path still jumps (a long stall), the picture glides back to it instead of snapping
+function Interp(Q,O,minDelay){this.Q=Q;this.O=O;this.minD=minDelay;this.tt=null;this.last=0;this.sh=null;this.dl=minDelay;this.ivl=20;this.p10=0}
+Interp.prototype.push=function(m,at){const Q=this.Q,O=this.O;
+ if(Q.length&&m.ts<Q[Q.length-1].ts-1000){Q.length=0;O.length=0;this.tt=null;this.sh=null}
+ m.at=at;Q.push(m);if(Q.length>60)Q.shift();O.push([at,at-m.ts]);while(O.length&&at-O[0][0]>3000)O.shift();
+ if(O.length>=8){const a=O.map(o=>o[1]).sort((x,y)=>x-y),n=a.length,lo=a[Math.floor(n*0.1)],hi=a[Math.min(n-1,Math.floor(n*0.95))];this.p10=lo;
+  const iv=[];for(let i=Math.max(1,Q.length-20);i<Q.length;i++)iv.push(Q[i].ts-Q[i-1].ts);iv.sort((x,y)=>x-y);this.ivl=(iv.length&&iv[iv.length>>1])||20;
+  this.dl=Math.max(this.minD,Math.min(220,(hi-lo)+this.ivl+12))}};   // delay = arrival spread + one packet interval: the next packet is there before the playhead needs it
+const wrapA=d=>{while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return d};
+function herm(p0,m0,p1,m1,h,s){const s2=s*s,s3=s2*s;return[(2*s3-3*s2+1)*p0+(s3-2*s2+s)*h*m0+(-2*s3+3*s2)*p1+(s3-s2)*h*m1,((6*s2-6*s)*p0+(3*s2-4*s+1)*h*m0+(-6*s2+6*s)*p1+(3*s2-2*s)*h*m1)/h]}
+Interp.prototype.sample=function(now){const Q=this.Q,n=Q.length;if(!n)return null;const last=Q[n-1];
+ const dt=this.last?Math.min(0.1,Math.max(0,(now-this.last)/1000)):0;this.last=now;
+ const valid=this.O.length>=8,want=valid?now-this.p10-this.dl:last.ts-this.minD+(now-last.at);
+ let snap=false;if(this.tt===null||Math.abs(want-this.tt)>400){this.tt=want;snap=true}
+ const e=want-this.tt;let r=1+Math.max(-0.04,Math.min(0.015,e/1000));   // slow down quickly (more delay), speed up gently (less delay)
+ if(last.ts-this.tt<2)r=Math.min(r,0.35);   // about to run dry: nearly stop the playhead rather than run past the newest packet
+ this.tt+=dt*1000*r;const tt=this.tt;
+ let i=n-1;while(i>0&&Q[i].ts>tt)i--;const A=Q[i],B=Q[i+1],A0=Q[i-1],B1=Q[i+2];let p=[0,0,0],v=[0,0,0],a=[0,0,0],w=[0,0,0];
+ if(B&&tt>=A.ts){const h=(B.ts-A.ts)/1000||0.001,s=Math.max(0,Math.min(1,(tt-A.ts)/(B.ts-A.ts)));
+  for(let k=0;k<3;k++){const q=herm(A.p[k],A.v[k],B.p[k],B.v[k],h,s);p[k]=q[0];v[k]=q[1];
+   const a0=A.a[k],a1=a0+wrapA(B.a[k]-a0),fd=(a1-a0)/h,hA=A0?(A.ts-A0.ts)/1000:0,hB=B1?(B1.ts-B.ts)/1000:0,
+    mA=hA>0?0.5*(fd+wrapA(A.a[k]-A0.a[k])/hA):fd,mB=hB>0?0.5*(fd+wrapA(B1.a[k]-B.a[k])/hB):fd,z=herm(a0,mA,a1,mB,h,s);a[k]=z[0];w[k]=z[1]}}
+ else{const ex=Math.max(0,Math.min(0.12,(tt-A.ts)/1000)),hA=A0?(A.ts-A0.ts)/1000:0;   // no newer packet: coast on the last velocity, at most 120 ms
+  for(let k=0;k<3;k++){p[k]=A.p[k]+A.v[k]*ex;v[k]=A.v[k];const m=hA>0?wrapA(A.a[k]-A0.a[k])/hA:0;a[k]=A.a[k]+m*ex;w[k]=m}}
+ const far=this.sh&&Math.hypot(p[0]-this.sh.p[0],p[1]-this.sh.p[1],p[2]-this.sh.p[2])>25;
+ if(!this.sh||snap||far)this.sh={p:p.slice(),a:a.slice()};
+ else{const f=Math.min(1,7*dt),st=dt*r,S=this.sh;   // follow the path's own velocity exactly, pull the leftover error to zero (time constant 1/7 s)
+  for(let k=0;k<3;k++){S.p[k]+=v[k]*st+(p[k]-S.p[k])*f;S.a[k]+=w[k]*st+wrapA(a[k]-S.a[k])*f}}
+ return{p:this.sh.p,a:this.sh.a,tt}};
+const IP=new Interp(Q,OFFS,45);
+// INTERP-END
+function open(){ws=new WebSocket('ws://'+location.hostname+':8080/ws');ws.onopen=()=>{$('hud').textContent='Đã kết nối';ws.send('unl:'+(noLimit?1:0))};ws.onclose=()=>{$('hud').textContent='Mất kết nối, thử lại…';setTimeout(open,1000)};
+ ws.onmessage=e=>{try{const m=JSON.parse(e.data);m.at=performance.now();
+  IP.push(m,m.at);S=m;if(typeof pxIngest==='function')pxIngest(m)}catch{};n++;const t=performance.now();if(t-t0>1000){hz=n*1000/(t-t0);n=0;t0=t}}}
+let noLimit=false;$('ul').onclick=()=>{noLimit=!noLimit;$('ul').textContent='Bỏ giới hạn góc: '+(noLimit?'BẬT':'tắt');if(ws&&ws.readyState===1)ws.send('unl:'+(noLimit?1:0))};
+open();for(const [id,m] of [['rst','reset'],['rc','recenter'],['gc','gyrocal'],['sw','swap'],['fr','flipRoll'],['fp','flipPitch'],['fy','flipYaw']])$(id).onclick=()=>ws&&ws.readyState===1&&ws.send(m);
+// ---- Sound. Output is either the board speaker (default) or this device. Same model as Audio.h so both sound alike. ----
+let AC=null,SND=null,soundWeb=false;
+function sndInit(){if(AC)return;AC=new (window.AudioContext||window.webkitAudioContext)();
+ const master=AC.createGain();master.gain.value=0;master.connect(AC.destination);
+ const lim=AC.createDynamicsCompressor();lim.threshold.value=-14;lim.ratio.value=8;lim.connect(master);
+ const motors=[],dets=[1.000,1.013,0.991,1.026];
+ for(const dt of dets){const o=AC.createOscillator(),sh=AC.createWaveShaper(),g=AC.createGain();
+  const curve=new Float32Array(257);for(let i=0;i<257;i++){const x=i/128-1;curve[i]=Math.tanh(1.7*x)}sh.curve=curve;   // gives the buzzy odd/even harmonics of a brushless motor
+  o.type='sawtooth';o.connect(sh);sh.connect(g);g.gain.value=0;g.connect(lim);o.start();motors.push({o,g,dt})}
+ const buf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),ch=buf.getChannelData(0);for(let i=0;i<ch.length;i++)ch[i]=Math.random()*2-1;
+ const mk=(type,f,q)=>{const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const g=AC.createGain();g.gain.value=0;src.connect(fl);fl.connect(g);g.connect(lim);src.start();return{g,fl}};
+ SND={master,motors,hiss:mk('highpass',2500,0.5),wind:mk('lowpass',700,0.7),whoosh:mk('bandpass',1800,0.9),crash:mk('lowpass',900,0.8),crashed:false}}
+function sndUpdate(S){if(!AC||!SND)return;const t=AC.currentTime,thrust=Math.max(0,Math.min(1,S.e)),speed=Math.hypot(S.v[0],S.v[1],S.v[2]);
+ const f=85+(330-85)*thrust,on=!(S.t<0.02&&thrust<0.02)&&!S.c,amp=on?0.30+0.55*thrust:0,vol=Math.pow(Math.max(0,Math.min(1,(S.sv||60)/100)),2)*0.7;
+ SND.master.gain.setTargetAtTime(soundWeb?vol:0,t,0.05);
+ SND.motors.forEach((m,i)=>{m.o.frequency.setTargetAtTime(f*m.dt,t,0.06);m.g.gain.setTargetAtTime(0.07*amp,t,0.1)});     // one gain per motor so engines fade with the throttle
+ const wind=Math.min(1,speed/14),turn=Math.min(1,S.tn||0);
+ SND.hiss.g.gain.setTargetAtTime(amp*0.05*(0.4+thrust),t,0.08);
+ SND.wind.g.gain.setTargetAtTime(wind*wind*(0.3+0.7*wind)*0.9,t,0.2);SND.wind.fl.frequency.setTargetAtTime(300+900*wind,t,0.2);
+ SND.whoosh.g.gain.setTargetAtTime(turn*0.55,t,0.1);
+ if(S.c&&!SND.crashed){SND.crashed=true;SND.crash.g.gain.cancelScheduledValues(t);SND.crash.g.gain.setValueAtTime(1.2,t);SND.crash.g.gain.exponentialRampToValueAtTime(0.001,t+0.9)}
+ if(!S.c)SND.crashed=false}
+function setOutput(web){soundWeb=web;$('so').textContent='Âm: '+(web?'thiết bị này':'board');if(ws&&ws.readyState===1)ws.send(web?'sound:web':'sound:board');if(web)sndInit();if(AC&&AC.state==='suspended')AC.resume()}
+$('so').onclick=()=>setOutput(!soundWeb);
+document.addEventListener('pointerdown',()=>{if(soundWeb){sndInit();if(AC&&AC.state==='suspended')AC.resume()}},{passive:true});
+// Keep the screen on while playing. The Wake Lock API only exists on HTTPS (this page is plain HTTP, so it is usually missing).
+// Fallback: a tiny muted looping video fed by a canvas; browsers do not dim the screen during video playback.
+let wl=null,nsVideo=null,nsTick=0;
+async function keepAwake(){
+ try{if('wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch{}
+ if(!nsVideo){try{const c=document.createElement('canvas');c.width=c.height=16;const x=c.getContext('2d'),v=document.createElement('video');
+  v.setAttribute('playsinline','');v.muted=true;v.loop=true;v.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none';
+  x.fillStyle='#000';x.fillRect(0,0,16,16);v.srcObject=c.captureStream(5);document.body.appendChild(v);nsVideo=v;
+  setInterval(()=>{x.fillStyle=(nsTick++%2)?'#000':'#020202';x.fillRect(0,0,16,16)},500)}catch{}}   // changing frames keep the stream alive
+ if(nsVideo&&nsVideo.paused)nsVideo.play().catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepAwake()});
+document.addEventListener('pointerdown',keepAwake,{passive:true});
+keepAwake();
+let cityShown=-1,cityLoading=false,mapWant=null;   // mapWant: the map index this page asked the board for, until the board confirms it
+// ONE button switches between the two maps. The board is told too, so its flight physics use the same ground.
+const MAPTXT=()=>'Bản đồ: '+(WD.real?'thành phố':'nông thôn');
+$('mw').onclick=async()=>{if(cityLoading)return;
+ if(WD.real){setWorld(WD0);mapWant=-1;if(ws&&ws.readyState===1)ws.send('city:rural')}
+ else{cityLoading=true;$('mw').textContent='Đang tải…';const ok=await loadCity('lai_chau');cityLoading=false;if(ok){mapWant=0;if(ws&&ws.readyState===1)ws.send('city:lai_chau')}}
+ $('mw').textContent=MAPTXT()};
+$('menu').onclick=()=>$('btn').classList.toggle('open');
+// fire a tag round from the page too: tap the screen with a second finger, or press Space / Enter (BOOT on the board does the same)
+addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='Enter'){if(ws&&ws.readyState===1)ws.send('fire');e.preventDefault()}});
+cv.addEventListener('dblclick',()=>{if(ws&&ws.readyState===1)ws.send('fire')});
+$('rt').onclick=()=>{if(GLV)setRetro(!RETRO)};
+// Fullscreen hides the browser address bar. Browsers only allow it after a tap, so the first tap on the scene enters it.
+function goFull(){const e=document.documentElement;if(document.fullscreenElement)return;const f=e.requestFullscreen||e.webkitRequestFullscreen;if(f)try{f.call(e)}catch{}}
+$('fs').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen&&document.exitFullscreen();else goFull()};
+let triedFull=false;cv.addEventListener('pointerdown',()=>{if(!triedFull){triedFull=true;goFull()}},{passive:true});
+
+let RS=1;   // render scale: backing pixels per CSS pixel, capped so the canvas never exceeds about 1.1 megapixels
+function resize(){RS=Math.min(devicePixelRatio,Math.sqrt(1.1e6/Math.max(1,innerWidth*innerHeight)));cv.width=Math.round(innerWidth*RS);cv.height=Math.round(innerHeight*RS);if(typeof glResize==='function')glResize()}addEventListener('resize',resize);resize();
+
+// ---- World (port of World.h; the board and this page must agree exactly) ----
+const WD0=(()=>{const clamp=(v,a,b)=>v<a?a:v>b?b:v,sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+ const imul=Math.imul;
+ function hash2(x,y,seed=7){let h=(imul(x|0,374761393)+imul(y|0,668265263)+imul(seed|0,-2048144777))>>>0;h=imul(h^(h>>>13),1274126177)>>>0;return(((h^(h>>>16))>>>0)&0xFFFFFF)/16777215}
+ function vnoise(x,y,seed=7){const xi=Math.floor(x),yi=Math.floor(y),fx=x-xi,fy=y-yi,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);const a=hash2(xi,yi,seed),b=hash2(xi+1,yi,seed),c=hash2(xi,yi+1,seed),d=hash2(xi+1,yi+1,seed);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v}
+ function fbm(x,y,oct,seed=7){let s=0,a=0.5,f=1;for(let i=0;i<oct;i++){s+=a*vnoise(x*f,y*f,seed+i*13);a*=0.5;f*=2.03}return s}
+ function ridged(x,y,oct,seed){let s=0,a=0.5,f=1,w=1;for(let i=0;i<oct;i++){let n=1-Math.abs(2*vnoise(x*f,y*f,seed+i*17)-1);n*=n;n*=w;w=clamp(n*1.6,0,1);s+=n*a;a*=0.5;f*=2.1}return s}
+ const PAD_R=22,VALLEY_HALF=260,VALLEY_END_X=200,ROAD_HALF=4.0,VILLAGES=3,ROAD_SPAN=760,RIVER_HALF=5.0,RIVER_DEPTH=1.8,PONDS=3,PARCEL_X=80,PARCEL_Y=60,HEDGE_W=1.4,ROAD_LIMIT=210;
+ const valleyCentreY=x=>60*Math.sin(x*0.0021+0.6)+25*Math.sin(x*0.0057+2.1),valleyDist=(x,y)=>{const e=Math.max(0,Math.abs(x)-VALLEY_END_X),s=y-valleyCentreY(x);return Math.sqrt(s*s+e*e)};
+ function baseHeight(x,y){const vd=valleyDist(x,y),wall=sstep(VALLEY_HALF*0.9,VALLEY_HALF*3.1,vd);
+  const rolling=6*(fbm(x*0.006,y*0.006,3,11)-0.5)+2*(fbm(x*0.03,y*0.03,2,31)-0.5),foothill=sstep(VALLEY_HALF*0.5,VALLEY_HALF*1.2,vd)*70*fbm(x*0.004,y*0.004,3,21);
+  const range=ridged(x*0.0021+3,y*0.0021-5,5,41),peaks=wall*wall*(90+640*range),valleyBed=4*(fbm(x*0.002,y*0.002,2,51)-0.5);
+  return valleyBed+rolling*(1-wall*0.6)+foothill+peaks}
+ const roadCurveY=(id,x)=>id===0?valleyCentreY(x)*0.5-18+14*Math.sin(x*0.011):0;
+ const crossRoadX=(id,y)=>id===0?150+14*Math.sin(y*0.017+1):-140+16*Math.sin(y*0.014+2.4);
+ function roadDist(x,y,out){const d0=Math.abs(y-roadCurveY(0,x))*0.97,d1=Math.abs(x-crossRoadX(0,y))*0.97,d2=Math.abs(x-crossRoadX(1,y))*0.97;let d=d0,w=0;if(d1<d){d=d1;w=1}if(d2<d){d=d2;w=2}if(out)out.w=w;if(valleyDist(x,y)>ROAD_LIMIT)d=1e6;return d}
+ const roadMask=(x,y)=>(1-sstep(ROAD_HALF*0.7,ROAD_HALF*1.25,roadDist(x,y)))*sstep(PAD_R*1.2,PAD_R*2.2,Math.hypot(x,y));
+ const riverY=x=>valleyCentreY(x)+125+12*Math.sin(x*0.0085+1)+6*Math.sin(x*0.021),riverDist=(x,y)=>Math.abs(y-riverY(x))*0.99;
+ function village(i){const xs=[150,-140,320],x=xs[i],y=i===2?roadCurveY(0,x)+40:(i===0?roadCurveY(0,x)+6:roadCurveY(0,x)-6);return{x,y,houses:i===0?11:(i===1?8:6)}}
+ function pond(i){const ox=[-75,70,65],oy=[-60,-65,60],rr=[24,20,18],v=village(i);return{x:v.x+ox[i],y:v.y+oy[i],r:rr[i]}}
+ function nearestVillageDist(x,y){let m=1e9;for(let i=0;i<VILLAGES;i++){const v=village(i);m=Math.min(m,Math.hypot(x-v.x,y-v.y))}return m}
+ function house(vi,k){const v=village(vi),a=hash2(vi*31+k,5,91)*6.2832,r=14+10*Math.sqrt(k+0.5)+8*hash2(vi,k,17);const h={x:v.x+Math.cos(a)*r,y:v.y+Math.sin(a)*r*0.7};
+  for(let it=0;it<4;it++){const o={},rd=roadDist(h.x,h.y,o);if(rd>=10)break;const push=10.5-rd;if(o.w===0)h.y+=(h.y>=roadCurveY(0,h.x)?1:-1)*push;else h.x+=(h.x>=crossRoadX(o.w-1,h.y)?1:-1)*push}
+  for(let p=0;p<PONDS;p++){const pd=pond(p);let dx=h.x-pd.x,dy=h.y-pd.y,dd=Math.hypot(dx,dy);const lim=pd.r+12;if(dd<lim){if(dd<1e-3){dx=1;dy=0;dd=1}h.x=pd.x+dx/dd*lim;h.y=pd.y+dy/dd*lim}}
+  h.kind=(k%5===4)?1:((k%4===3)?2:0);h.w=h.kind===1?11:(h.kind===2?4.5:7+2*hash2(vi,k,3));h.d=h.kind===1?8:(h.kind===2?4:6+1.5*hash2(vi,k,5));h.wall=hash2(vi,k,23);h.roof=hash2(vi,k,29);h.rot=hash2(vi,k,37)*0.6-0.3;return h}
+ function villageMask(x,y){let m=0;for(let i=0;i<VILLAGES;i++){const v=village(i),d=Math.hypot(x-v.x,y-v.y);m=Math.max(m,1-sstep(55,95,d))}return m}
+ const FH_X=[-60,250,40,-290],FH_Y=[95,-90,-150,-60],FH_R=[50,60,45,50];
+ function flowerHill(x,y){let m=0;for(let i=0;i<4;i++){const d=Math.hypot(x-FH_X[i],y-FH_Y[i]);m=Math.max(m,1-sstep(FH_R[i]*0.45,FH_R[i],d))}return m}
+ function shapeHeight(x,y){let h=baseHeight(x,y);h+=flowerHill(x,y)*(9+4*fbm(x*0.03,y*0.03,2,61));const r=Math.hypot(x,y),flat=1-sstep(PAD_R,PAD_R*4.5,r);h=h+(0-h)*flat;const inner=1-sstep(PAD_R*0.95,PAD_R*1.15,r);return h*(1-inner)}
+ function waterCarve(x,y){let c=RIVER_DEPTH*(1-sstep(RIVER_HALF,RIVER_HALF+6,riverDist(x,y)));for(let i=0;i<PONDS;i++){const p=pond(i),d=Math.hypot(x-p.x,y-p.y);c=Math.max(c,1.6*(1-sstep(p.r*0.85,p.r*1.35,d)))}return c}
+ const terrainHeight=(x,y)=>shapeHeight(x,y)-0.35*roadMask(x,y)-waterCarve(x,y);
+ const riverLevel=x=>shapeHeight(x,riverY(x))-RIVER_DEPTH+0.7,pondLevel=i=>{const p=pond(i);return shapeHeight(p.x,p.y)-1.6+0.7};
+ const slopeAt=(x,y)=>{const e=2,dx=(terrainHeight(x+e,y)-terrainHeight(x-e,y))/(2*e),dy=(terrainHeight(x,y+e)-terrainHeight(x,y-e))/(2*e);return Math.hypot(dx,dy)};
+ function waterDistance(x,y){let d=riverDist(x,y)-RIVER_HALF;for(let i=0;i<PONDS;i++){const p=pond(i);d=Math.min(d,Math.hypot(x-p.x,y-p.y)-p.r)}return d}
+ function parcelCrop(bx,by,x,y){const r=hash2(bx,by,83),vd=nearestVillageDist(x,y),vf=valleyDist(x,y);if(vf>VALLEY_HALF*0.62)return r<0.7?0:2;if(vd<260)return r<0.45?1:(r<0.80?2:3);return r<0.35?0:(r<0.60?2:(r<0.85?1:3))}
+ const fieldCropAt=(x,y)=>parcelCrop(Math.floor(x/PARCEL_X),Math.floor(y/PARCEL_Y),x,y);
+ function onHedge(x,y){let fx=x%PARCEL_X;if(fx<0)fx+=PARCEL_X;let fy=y%PARCEL_Y;if(fy<0)fy+=PARCEL_Y;return fx<HEDGE_W||fx>PARCEL_X-HEDGE_W||fy<HEDGE_W||fy>PARCEL_Y-HEDGE_W}
+ // zones: 0 water 1 road 2 village 3 bank 4 flower 5 snow 6 rock 7 forest 8 alpine 9 field 10 meadow
+ function zoneAt(x,y,h){if(h===undefined)h=terrainHeight(x,y);const wd=waterDistance(x,y);if(wd<0)return 0;if(roadDist(x,y)<ROAD_HALF*1.9)return 1;if(villageMask(x,y)>0.6)return 2;if(wd<5)return 3;if(flowerHill(x,y)>0.35)return 4;
+  const sl=slopeAt(x,y);if(h>430)return 5;if(h>250||sl>0.95)return 6;if(h>95)return 7;if(h>45)return fbm(x*0.01,y*0.01,2,71)>0.5?7:8;
+  if(valleyDist(x,y)<VALLEY_HALF*0.9&&h<30&&sl<0.12)return 9;return 10}
+ const VT=[[0,1,11,0.1],[0,-1,8,0.55],[0,1,4.5,0.8],[1,-1,3,0.25],[2,1,9,0.6],[0,-1,2.2,0.35],[1,1,6,0.9]],VK=[0,1,2,3,0,4,2];
+ function vehicleAt(i,t){const [rid,dir,sp,ph]=VT[i],SP=rid===0?ROAD_SPAN:280;let s=(t*sp*dir+ph*SP*2)%(SP*2);if(s<0)s+=SP*2;const fw=s<SP,u=fw?s:SP*2-s,pos=-SP*0.5+u,off=(dir>0?1:-1)*2.0*(fw?1:-1);
+  const pt=a=>rid===0?[a,roadCurveY(0,a)]:[crossRoadX(rid===1?0:1,a),a],p0=pt(pos),p1=pt(pos+(fw?1:-1)),hd=Math.atan2(p1[1]-p0[1],p1[0]-p0[0]);return{x:p0[0]-Math.sin(hd)*off,y:p0[1]+Math.cos(hd)*off,heading:hd,speed:sp,kind:VK[i]}}
+ return{terrainHeight,zoneAt,roadDist,roadMask,village,house,villageMask,flowerHill,valleyDist,valleyCentreY,vehicleAt,hash2,fbm,slopeAt,waterDistance,riverY,riverDist,riverLevel,pondLevel,pond,fieldCropAt,onHedge,roadCurveY,crossRoadX,VILLAGES,PONDS,VEHICLES:7,PAD_R,ROAD_HALF,RIVER_HALF,PARCEL_X,PARCEL_Y,ROAD_LIMIT}})();
+// ---- Real-map world: same interface as WD (the rule-based world) so the renderer is shared. Built from a city pack (see tools/build_city.py). ----
+function makeRealWorld(P){
+ const clamp=(v,a,b)=>v<a?a:v>b?b:v,sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+ const G=P.grid,half=P.half,step=2*half/(G-1),H=P.h;
+ const hash2=(x,y,seed=7)=>{let h=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263)+Math.imul(seed|0,-2048144777))>>>0;h=Math.imul(h^(h>>>13),1274126177)>>>0;return(((h^(h>>>16))>>>0)&0xFFFFFF)/16777215};
+ function vnoise(x,y,seed=7){const xi=Math.floor(x),yi=Math.floor(y),fx=x-xi,fy=y-yi,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);const a=hash2(xi,yi,seed),b=hash2(xi+1,yi,seed),c=hash2(xi,yi+1,seed),d=hash2(xi+1,yi+1,seed);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v}
+ const fbm=(x,y,oct,seed=7)=>{let s=0,a=0.5,f=1;for(let i=0;i<oct;i++){s+=a*vnoise(x*f,y*f,seed+i*13);a*=0.5;f*=2.03}return s};
+ // ---- height: bilinear on the pack's grid, plus fine noise so the 47 m lattice does not look like facets; outside the pack it blends to a flat plain ----
+ function gridAt(x,y){const gx=clamp((x+half)/step,0,G-1.001),gy=clamp((y+half)/step,0,G-1.001),i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j;
+  const h00=H[j*G+i],h10=H[j*G+i+1],h01=H[(j+1)*G+i],h11=H[(j+1)*G+i+1];return h00+(h10-h00)*fx+(h01-h00)*fy+(h00-h10-h01+h11)*fx*fy}
+ const inside=(x,y)=>Math.abs(x)<=half&&Math.abs(y)<=half;
+ // ---- vector features, indexed in a coarse grid for fast distance queries ----
+ const CELL=200,NC=Math.ceil(2*half/CELL)+1,idx=(x,y)=>{const i=Math.floor((x+half)/CELL),j=Math.floor((y+half)/CELL);return(i<0||j<0||i>=NC||j>=NC)?-1:j*NC+i};
+ const segGrid=new Map(),addSeg=(kind,ax,ay,bx,by,w,id)=>{const i0=Math.floor((Math.min(ax,bx)-w+half)/CELL),i1=Math.floor((Math.max(ax,bx)+w+half)/CELL),j0=Math.floor((Math.min(ay,by)-w+half)/CELL),j1=Math.floor((Math.max(ay,by)+w+half)/CELL);
+  for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(i<0||j<0||i>=NC||j>=NC)continue;const k=j*NC+i;let a=segGrid.get(k);if(!a){a=[];segGrid.set(k,a)}a.push({kind,ax,ay,bx,by,w,id})}};
+ const roads=P.roads,rivers=P.rivers;
+ roads.forEach((r,ri)=>{for(let k=0;k<r.p.length-1;k++)addSeg(0,r.p[k][0],r.p[k][1],r.p[k+1][0],r.p[k+1][1],r.w,ri)});
+ rivers.forEach((r,ri)=>{for(let k=0;k<r.p.length-1;k++)addSeg(1,r.p[k][0],r.p[k][1],r.p[k+1][0],r.p[k+1][1],r.w,ri)});
+ const dseg=(x,y,s)=>{const dx=s.bx-s.ax,dy=s.by-s.ay,l2=dx*dx+dy*dy;let t=l2?((x-s.ax)*dx+(y-s.ay)*dy)/l2:0;t=clamp(t,0,1);return Math.hypot(x-(s.ax+dx*t),y-(s.ay+dy*t))};
+ function nearest(kind,x,y){const k=idx(x,y);if(k<0)return{d:1e6,w:0};const a=segGrid.get(k);let d=1e6,w=0;if(a)for(const s of a)if(s.kind===kind){const dd=dseg(x,y,s)-s.w*0.5;if(dd<d){d=dd;w=s.w}}return{d,w}}
+ const roadD=(x,y)=>nearest(0,x,y),riverD=(x,y)=>nearest(1,x,y);
+ // lakes: polygons with a water level. Residential areas: polygons. Both tested with point-in-polygon, indexed by bounding box.
+ const pip=(x,y,Pp)=>{let c=false;for(let i=0,j=Pp.length-1;i<Pp.length;j=i++){const a=Pp[i],b=Pp[j];if(((a[1]>y)!==(b[1]>y))&&(x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0]))c=!c}return c};
+ const lakes=P.lakes.map(L=>{let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of L.p){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{p:L.p,lv:L.lv,x0,x1,y0,y1}});
+ const areas={residential:[],forest:[],grass:[],pwood:[],pgrass:[],pbare:[],pplaza:[]},AK={park_wood:'pwood',park_grass:'pgrass',park_terrace:'pgrass',park_bare:'pbare',plaza:'pplaza',residential:'residential',forest:'forest',wood:'forest',meadow:'grass',farmland:'grass',orchard:'grass',farmyard:'grass',grass:'grass'};
+ for(const L of P.land){const t=areas[AK[L.k]];if(!t)continue;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of L.p){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}t.push({p:L.p,x0,x1,y0,y1})}
+ const inAreas=(arr,x,y)=>{for(const a of arr)if(x>=a.x0&&x<=a.x1&&y>=a.y0&&y<=a.y1&&pip(x,y,a.p))return true;return false};
+ const lakeAt=(x,y)=>{for(const l of lakes)if(x>=l.x0&&x<=l.x1&&y>=l.y0&&y<=l.y1&&pip(x,y,l.p))return l;return null};
+ // ---- height with the pack's hollows for lakes already baked in; roads are cut slightly into the ground ----
+ const ROAD_CUT=0.25;
+ function terrainHeight(x,y){const lk=lakeAt(x,y);if(lk)return lk.lv;let h=gridAt(x,y);
+  // fine relief (2-3 m) adds natural variation between lattice nodes; fades out on flat built-up land
+  // no fine relief: the board's flight model uses the bare grid, so extra noise here (-2..+1.6 m) buried the drone wherever it was positive
+  const ro=roadD(x,y);if(ro.d<4)h-=ROAD_CUT*(1-sstep(0,4,ro.d));
+  return h}
+ const slopeAt=(x,y)=>{const e=3,dx=(terrainHeight(x+e,y)-terrainHeight(x-e,y))/(2*e),dy=(terrainHeight(x,y+e)-terrainHeight(x,y-e))/(2*e);return Math.hypot(dx,dy)};
+ function waterDistance(x,y){const l=lakeAt(x,y);if(l)return-1;const r=riverD(x,y);return Math.min(r.d-1,40)}
+ const roadDist=(x,y)=>roadD(x,y).d+3,    // callers compare against ROAD_HALF(=4): the real road width is already subtracted, so this equals "distance from the carriageway edge" + 3
+       roadMask=(x,y)=>{const d=roadD(x,y).d;return 1-sstep(0,2,d)};
+ const ROAD_HALF=4;
+ const villageMask=(x,y)=>inAreas(areas.residential,x,y)?1:0;
+ // ---- ground zones, same ids as the rule world: 0 water 1 road 2 village 3 bank 4 flower 5 snow 6 rock 7 forest 8 alpine 9 field 10 meadow ----
+ function zoneAt(x,y,h){if(h===undefined)h=terrainHeight(x,y);
+  if(lakeAt(x,y))return 0;const rv=riverD(x,y);if(rv.d<0)return 0;
+  const sa=SG.length?siteAt(x,y):null;if(sa)return {track:15,field:16,dirt:13,market_street:17,plaza_tiles:14,plaza_band:18,garden:19,paving:14,court:20}[sa]||14;
+  const ro=roadD(x,y);if(ro.d<0.3)return 1;
+  if(villageMask(x,y))return 2;
+  if(rv.d<4||(()=>{for(const l of lakes){if(x<l.x0-6||x>l.x1+6||y<l.y0-6||y>l.y1+6)continue;for(let i=0;i<l.p.length;i+=2)if(Math.hypot(x-l.p[i][0],y-l.p[i][1])<5)return true}return false})())return 3;
+  if(inAreas(areas.pplaza,x,y))return 14;   // paved plaza (park crest, monument terrace)
+  const sl=slopeAt(x,y);if(h>1050)return 5;if(sl>0.85)return 6;
+  if(inAreas(areas.pwood,x,y))return 11;   // park wood: dense
+  if(inAreas(areas.pbare,x,y))return 13;   // bare earth
+  if(inAreas(areas.pgrass,x,y))return 12;  // park grass with planted young trees
+  if(inAreas(areas.forest,x,y))return 7;
+  if(sl<0.2&&inAreas(areas.grass,x,y))return 9;
+  if(h>600)return fbm(x*0.004,y*0.004,2,71)>0.45?7:8;
+  return sl<0.28?9:10}
+ // ---- buildings from OSM ----
+ const B=P.buildings.map(b=>({x:b[0],y:b[1],w:b[2],d:b[3],rot:b[4],lv:b[5],ty:b[6]===undefined?-1:b[6]})).filter(b=>{const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2+1,hd=b.d/2+1;
+  for(const q of[[0,0],[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,-hd],[0,hd],[-hw,0],[hw,0]]){const x=b.x+q[0]*c-q[1]*s,y=b.y+q[0]*s+q[1]*c;if(lakeAt(x,y))return false;const rv=riverD(x,y);if(rv.d<2)return false;const ro=roadD(x,y);if(ro.d<0.5)return false}return true});
+ const bg=new Map();B.forEach((b,i)=>{const k=Math.floor((b.x+half)/300)+':'+Math.floor((b.y+half)/300);let a=bg.get(k);if(!a){a=[];bg.set(k,a)}a.push(i)});
+ const LMK=P.landmarks||[],houseAt=i=>{const b=B[i],lm=b.ty===5?LMK.find(l=>Math.hypot(l.x-b.x,l.y-b.y)<30+Math.max(b.w,b.d)/2):null;return{x:b.x,y:b.y,w:b.w,d:b.d,rot:b.rot,ty:b.ty,lmk:lm?lm.k:'',kind:b.w*b.d>150?1:(b.w*b.d<25?2:0),lv:lm?lm.lv:b.lv,wall:hash2(i,1,23),roof:hash2(i,1,29)}};
+ // ---- zero-based API shape the renderer expects ----
+ const vehicles=[];   // cars patrol the longest real roads
+ const longRoads=roads.map((r,i)=>{let L=0;for(let k=0;k<r.p.length-1;k++)L+=Math.hypot(r.p[k+1][0]-r.p[k][0],r.p[k+1][1]-r.p[k][1]);return{i,L,w:r.w}}).filter(r=>r.w>=5).sort((a,b)=>b.L-a.L).slice(0,10);
+ const VK=[0,1,2,3,0,4,2,0,1,0],VSP=[11,8,4.5,3,9,2.2,6,10,7,8];
+ const roadLen=r=>{const a=[0];for(let k=0;k<r.p.length-1;k++)a.push(a[k]+Math.hypot(r.p[k+1][0]-r.p[k][0],r.p[k+1][1]-r.p[k][1]));return a};
+ const RL=longRoads.map(lr=>({r:roads[lr.i],cum:roadLen(roads[lr.i])}));
+ function vehicleAt(i,t){if(!RL.length)return{x:0,y:0,heading:0,speed:0,kind:0};const R=RL[i%RL.length],L=R.cum[R.cum.length-1],sp=VSP[i%VSP.length],dir=(i%2)?-1:1,ph=hash2(i,3,5);
+  let s=(t*sp+ph*L*2)%(L*2);const fw=s<L,u=fw?s:L*2-s;let k=1;while(k<R.cum.length-1&&R.cum[k]<u)k++;const a=R.r.p[k-1],b=R.r.p[k],seg=R.cum[k]-R.cum[k-1]||1,f=(u-R.cum[k-1])/seg;
+  const x=a[0]+(b[0]-a[0])*f,y=a[1]+(b[1]-a[1])*f;let hd=Math.atan2(b[1]-a[1],b[0]-a[0]);if(!fw)hd+=Math.PI;const off=1.6;return{x:x-Math.sin(hd)*off,y:y+Math.cos(hd)*off,heading:hd,speed:sp,kind:VK[i%VK.length]}}
+ const water={};
+ const riverPts=rivers.map(r=>r.p);
+ const SG=(P.siteground||[]).map(g=>{const pts=g.p||g.outer;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{...g,x0,x1,y0,y1}});
+ const siteAt=(x,y)=>{let r=null;for(const g of SG){if(x<g.x0||x>g.x1||y<g.y0||y>g.y1)continue;if(g.k==='track'){if(pip(x,y,g.outer)&&!pip(x,y,g.inner))r='track'}else if(pip(x,y,g.p))r=g.k}return r};
+ const houseNear=(x,y,r)=>{const gx=Math.floor((x+half)/300),gy=Math.floor((y+half)/300);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=bg.get((gx+i)+':'+(gy+j));if(a)for(const k of a){const b=B[k];if(Math.abs(b.x-x)<b.w/2+b.d/2+r&&Math.abs(b.y-y)<b.w/2+b.d/2+r)return true}}return false};
+ return{real:true,houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
+  roads,rivers,lakes,buildings:B,houseAt,bld:bg,treerows:P.treerows||[],
+  flowerHill:()=>0,valleyDist:(x,y)=>0,onHedge:()=>false,fieldCropAt:(x,y)=>Math.floor(hash2(Math.floor(x/60),Math.floor(y/60),83)*4),
+  village:i=>({x:0,y:0,houses:0}),house:()=>({}),VILLAGES:0,pond:()=>({x:0,y:0,r:1}),PONDS:0,VEHICLES:Math.min(10,Math.max(0,RL.length*1)),PAD_R:22,ROAD_HALF,RIVER_HALF:4,PARCEL_X:60,PARCEL_Y:60,ROAD_LIMIT:1e9,
+  riverY:x=>0,riverLevel:x=>0,pondLevel:i=>0,roadCurveY:x=>0,crossRoadX:(i,y)=>0,lakeAt,riverD,roadD,gridAt}}
+
+let WD=WD0;   // the active world: the rule-based one by default, a real-map world after a city is chosen
+let terrainRaw=WD.terrainHeight;
+const HC=new Map();
+function latH(x,y,C){const k=C*1e9+Math.round(x/C)*40000+Math.round(y/C);let v=HC.get(k);if(v===undefined){v=terrainRaw(x,y);if(HC.size>260000)HC.clear();HC.set(k,v)}return v}
+const PH=new Map();
+function terrainH(x,y){const k=Math.round(x*4)*200003+Math.round(y*4);let v=PH.get(k);if(v===undefined){v=terrainRaw(x,y);if(PH.size>300000)PH.clear();PH.set(k,v)}return v}
+let cam={x:0,y:-6,z:3,yaw:0},gridOn=localStorage.getItem('grid')!=='0';
+// world: x east, y north, z up. chase camera sits behind the drone along its heading.
+const CAM_UP=3.6;   // camera height above the drone: raising it moves the drone lower on the screen (3.6 m -> about 70% down). Practice.h uses the same value.
+const TILT=0.22,NEAR=0.3; // camera looks down by TILT rad
+function toCam(p,c){const dx=p[0]-c.x,dy=p[1]-c.y,dz=p[2]-c.z,cs=Math.cos(-c.yaw),sn=Math.sin(-c.yaw);
+ const rx=dx*cs-dy*sn,depth=dx*sn+dy*cs;   // depth = distance along the camera heading
+ return[rx,dz*Math.cos(TILT)+depth*Math.sin(TILT),depth*Math.cos(TILT)-dz*Math.sin(TILT)]} // [right, up, forward]
+const CYF=0.40;
+function toScreen(q,W,H){const f=H*0.9;return[W/2+q[0]/q[2]*f,H*CYF-q[1]/q[2]*f,q[2]]}
+function project(p,c,W,H){const q=toCam(p,c);return q[2]<NEAR?null:toScreen(q,W,H)}
+function line3(a,b,c,W,H,col,w){let A=toCam(a,c),B=toCam(b,c);if(A[2]<NEAR&&B[2]<NEAR)return;
+ if(A[2]<NEAR){const t=(NEAR-A[2])/(B[2]-A[2]);A=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,NEAR]}
+ else if(B[2]<NEAR){const t=(NEAR-B[2])/(A[2]-B[2]);B=[B[0]+(A[0]-B[0])*t,B[1]+(A[1]-B[1])*t,NEAR]}
+ const a2=toScreen(A,W,H),b2=toScreen(B,W,H);g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a2[0],a2[1]);g.lineTo(b2[0],b2[1]);g.stroke()}
+
+// ---------- Ground colours: each ZONE has a narrow palette; variety inside a zone is only a small change of tone ----------
+// zones: 0 water 1 road 2 village 3 bank 4 flower 5 snow 6 rock 7 forest 8 alpine 9 field 10 meadow
+const ZCOL=[[58,110,150],[168,140,98],[142,138,86],[118,128,78],[110,152,76],[238,242,248],[122,116,108],[40,86,50],[96,140,70],[100,146,62],[92,134,64],[44,82,52],[122,132,78],[150,126,92],[176,170,160],[128,62,56],[104,128,74],[160,152,140],[150,138,104],[88,126,72],[70,112,108]];   // 11 park wood, 12 park grass (dry olive), 13 bare earth, 14 paved plaza
+const CROP=[[92,134,64],[186,164,84],[106,148,66],[122,96,66]];   // meadow, wheat, green crop, ploughed (only used inside a field parcel)
+const SKY=[143,183,214];
+function shade(c,light,fadeMix){let r=c[0]*light,g=c[1]*light,b=c[2]*light;r+=(SKY[0]-r)*fadeMix;g+=(SKY[1]-g)*fadeMix;b+=(SKY[2]-b)*fadeMix;return`rgb(${r|0},${g|0},${b|0})`}
+const styleCache=new Map();
+function style(col,l,h){const k=(col[0]|0)*1e9+(col[1]|0)*1e6+(col[2]|0)*1e3+Math.round(l*20)*40+Math.round(h*40);let v=styleCache.get(k);if(!v){v=shade(col,Math.round(l*20)/20,Math.round(h*40)/40);if(styleCache.size>6000)styleCache.clear();styleCache.set(k,v)}return v}
+// ---- Ground colour is a function of POSITION, never of the cell that happens to be drawn. ----
+// It is defined on a fixed 9 m lattice (the finest cell). A coarse cell shows the AVERAGE of the lattice colours it covers, so moving between
+// detail levels only blurs the image: the average of the same lattice samples can change smoothly but never jumps to another land use.
+const LAT=9,LC=new Map();
+function latColour(ix,iy){const k=ix*100003+iy;let v=LC.get(k);if(v)return v;
+ const cx=(ix+0.5)*LAT,cy=(iy+0.5)*LAT,hm=(latH(ix*LAT,iy*LAT,LAT)+latH((ix+1)*LAT,iy*LAT,LAT)+latH((ix+1)*LAT,(iy+1)*LAT,LAT)+latH(ix*LAT,(iy+1)*LAT,LAT))/4,z=WD.zoneAt(cx,cy,hm);let col=ZCOL[z].slice();
+ if(z===9){const crop=WD.fieldCropAt(cx,cy);col=CROP[crop].slice();
+  if(crop===1||crop===2||crop===3){const rows=crop===3?2.6:3.4,along=WD.hash2(Math.floor(cx/WD.PARCEL_X),Math.floor(cy/WD.PARCEL_Y),5)<0.5,m=Math.floor((along?cx:cy)/rows)%2?0.93:1.05;col=[col[0]*m,col[1]*m,col[2]*m]}}
+ else if(z===4){const f=WD.fbm(cx*0.08,cy*0.08,2,4);col=[104+f*34,150+f*26,72+f*16]}
+ else if(z===2){const f=WD.fbm(cx*0.09,cy*0.09,2,6),t=f>0.52?0:1;col=t?[126,146,84]:[150,134,98]}
+ else if(z===7){const f=WD.fbm(cx*0.05,cy*0.05,2,3);col=[col[0]*(0.88+f*0.3),col[1]*(0.9+f*0.28),col[2]*(0.88+f*0.24)]}
+ else if(z===6){const f=WD.fbm(cx*0.02,cy*0.02,3,8),f2=WD.fbm(cx*0.11,cy*0.11,2,9),m1=0.78+f*0.4+(f2-0.5)*0.25;col=[col[0]*m1,col[1]*m1*0.99,col[2]*m1*0.97]}
+ else if(z===5){const f=WD.fbm(cx*0.02,cy*0.02,2,8);col=[col[0]*(0.95+f*0.07),col[1]*(0.95+f*0.07),col[2]*(0.97+f*0.05)]}
+ else if(z===10||z===8){const f=WD.fbm(cx*0.05,cy*0.05,2,3),m1=0.93+f*0.16;col=[col[0]*m1,col[1]*m1,col[2]*m1]}
+ const sp=WD.start||[0,0],rr=Math.hypot(cx-sp[0],cy-sp[1]);if(rr<WD.PAD_R*1.6){const t=(WD.real?0.35:1)*(1-Math.min(1,Math.max(0,(rr-WD.PAD_R)/(WD.PAD_R*0.6))));col=[col[0]+(150-col[0])*t,col[1]+(150-col[1])*t,col[2]+(140-col[2])*t]}
+ const j=0.97+0.06*WD.hash2(ix,iy,12);col=[col[0]*j,col[1]*j,col[2]*j];
+ if(LC.size>300000)LC.clear();LC.set(k,col);return col}
+const CC=new Map();
+function cellInfo(x0,y0,C,hm){const k=C*1e9+Math.round(x0/C)*40000+Math.round(y0/C);let v=CC.get(k);if(v)return v;
+ const i0=Math.floor(x0/LAT+1e-6),j0=Math.floor(y0/LAT+1e-6),n=Math.max(1,Math.round(C/LAT));let r=0,g2=0,b=0,cnt=0;
+ // a coarse cell averages up to 6x6 evenly spread lattice samples (enough to be stable, cheap enough to build once)
+ const m=Math.min(n,6);for(let a=0;a<m;a++)for(let c=0;c<m;c++){const col=latColour(i0+Math.floor((a+0.5)*n/m),j0+Math.floor((c+0.5)*n/m));r+=col[0];g2+=col[1];b+=col[2];cnt++}
+ v={zone:0,col:[r/cnt,g2/cnt,b/cnt]};if(CC.size>120000)CC.clear();CC.set(k,v);return v}
+
+// A strip is drawn as a polygon of real width along a curve, so a road is exactly as wide as it is in the physics: 8 m.
+// ---- Features on the ground are emitted into the same depth buckets as the ground cells (see drawWorld): painter's order, nothing is tested by rays ----
+const RIB=new Map();
+// Horizontal edges are cached per feature; the heights are filled lazily per detail ring, on the surface that ring actually draws (+ a small lift).
+function ribbonGeom(key,pts,half){let v=RIB.get(key);if(v)return v;const n=pts.length,L=new Float64Array(n*3),R=new Float64Array(n*3);
+ for(let i=0;i<n;i++){const p0=pts[Math.max(0,i-1)],p1=pts[Math.min(n-1,i+1)];let dx=p1[0]-p0[0],dy=p1[1]-p0[1];const l=Math.hypot(dx,dy)||1;dx/=l;dy/=l;const nx=-dy*half,ny=dx*half;
+  L[i*3]=pts[i][0]+nx;L[i*3+1]=pts[i][1]+ny;R[i*3]=pts[i][0]-nx;R[i*3+1]=pts[i][1]-ny}
+ v={n,L,R,ring:[null,null,null,null]};if(RIB.size>600)RIB.clear();RIB.set(key,v);return v}
+// A strip segment is cut into pieces no longer than about half a cell of its ring. Each piece is filed in the depth slot of ITS OWN position, so a ground cell that is nearer
+// than that piece can never be drawn over the far end of a long segment (the cause of road pieces that blinked dark and light).
+function ribSub(v,ri,k,lift){let r=v.ring[ri];if(!r)r=v.ring[ri]=[];let u=r[k];if(u)return u;
+ const C=RINGS[ri].cell,ax=v.L[k*3],ay=v.L[k*3+1],bx=v.L[k*3+3],by=v.L[k*3+4],len=Math.hypot(bx-ax,by-ay),m=Math.max(1,Math.ceil(len/(C*0.5))),L=new Float64Array((m+1)*3),R=new Float64Array((m+1)*3),lf=lift+C*0.012;
+ for(let t=0;t<=m;t++){const f=t/m,lx=v.L[k*3]+(v.L[k*3+3]-v.L[k*3])*f,ly=v.L[k*3+1]+(v.L[k*3+4]-v.L[k*3+1])*f,rx=v.R[k*3]+(v.R[k*3+3]-v.R[k*3])*f,ry=v.R[k*3+1]+(v.R[k*3+4]-v.R[k*3+1])*f;
+  L[t*3]=lx;L[t*3+1]=ly;L[t*3+2]=drawnH(lx,ly,ri)+lf;R[t*3]=rx;R[t*3+1]=ry;R[t*3+2]=drawnH(rx,ry,ri)+lf}
+ return r[k]={m,L,R}}
+function ringOfPoint(x,y){const dist=Math.hypot(x-cellD[0],y-cellD[1]);let ri=0;while(ri<RINGS.length&&dist>RINGS[ri].rad)ri++;return ri}
+function ribbonEmit(layer,key,pts,half,fill,lift){if(pts.length<2)return;const gm=ribbonGeom(key,pts,half),L0=gm.L,R0=gm.R;
+ for(let k=0;k<gm.n-1;k++){const mx=(L0[k*3]+R0[k*3]+L0[k*3+3]+R0[k*3+3])/4,my=(L0[k*3+1]+R0[k*3+1]+L0[k*3+4]+R0[k*3+4])/4,ri=ringOfPoint(mx,my);if(ri>=RINGS.length)continue;
+  const u=ribSub(gm,ri,k,lift);for(let t=0;t<u.m;t++){const sx=(u.L[t*3]+u.R[t*3]+u.L[t*3+3]+u.R[t*3+3])/4,sy=(u.L[t*3+1]+u.R[t*3+1]+u.L[t*3+4]+u.R[t*3+4])/4;emit(sx,sy,{t:5,layer,fill,L:u.L,R:u.R,k:t})}}}
+const CL=new Map();
+function centreLine(kind,a0,a1,step){const k=kind+':'+a0+':'+a1;let v=CL.get(k);if(v)return v;const pts=[];
+ for(let a=a0;a<=a1;a+=step){let p;if(kind==='main')p=[a,WD.roadCurveY(0,a)];else if(kind==='river')p=[a,WD.riverY(a)];else p=[WD.crossRoadX(kind==='c1'?0:1,a),a];
+  if(kind!=='river'&&WD.valleyDist(p[0],p[1])>WD.ROAD_LIMIT)continue;   // roads stay on the valley floor, they never climb the mountains
+  pts.push(p)}
+ if(CL.size>200)CL.clear();CL.set(k,pts);return pts}
+function ribbonSegs(layer,key,pts,half,fill,lift){ribbonEmit(layer,key,pts,half,fill,lift)}
+
+// ---- Real map: every OSM road/waterway segment becomes ribbon strips in the same depth buckets; lakes become polygons ----
+const RRC=new Map();   // chopped, cached polylines: key = feature id, value = world-space strip geometry
+function realRibbon(layer,key,pts,half,fill,lift){ribbonEmit(layer,key,pts,half,fill,lift)}
+function densify(p,maxStep){const out=[];for(let k=0;k<p.length-1;k++){const ax=p[k][0],ay=p[k][1],bx=p[k+1][0],by=p[k+1][1],n=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay)/maxStep));for(let i=0;i<n;i++)out.push([ax+(bx-ax)*i/n,ay+(by-ay)*i/n])}out.push(p[p.length-1]);return out}
+function drawRealLinear(d,R){
+ const dust=shade([176,150,108],1,0.05),verge=shade([112,138,74],0.95,0.06),asph=shade([128,126,120],1,0.05),water=shade([62,118,160],1,0.1),bank=shade([122,112,84],0.9,0.15);
+ for(let ri=0;ri<WD.roads.length;ri++){const r=WD.roads[ri];let near=false;for(const q of r.p)if(Math.abs(q[0]-d[0])<R&&Math.abs(q[1]-d[1])<R){near=true;break}if(!near)continue;
+  const key='R'+ri;let pts=RRC.get(key);if(!pts){pts=densify(r.p,14);RRC.set(key,pts)}
+  const big=r.w>=7,half=Math.max(1.6,r.w*0.5);
+  if(big){realRibbon(3,key+'v',pts,half+1.4,verge,0.015);realRibbon(4,key+'d',pts,half,asph,0.04);realRibbon(5,key+'u',pts,0.18,'rgba(250,250,240,0.55)',0.06)}   // centre line on main roads
+  else{realRibbon(3,key+'v',pts,half+1.0,verge,0.015);realRibbon(4,key+'d',pts,half,dust,0.04)}}
+ for(let ri=0;ri<WD.rivers.length;ri++){const r=WD.rivers[ri];const key='W'+ri;let pts=RRC.get(key);if(!pts){pts=densify(r.p,12);RRC.set(key,pts)}realRibbon(0,key+'b',pts,r.w*0.5+1.2,bank,0.02);realRibbon(1,key+'w',pts,r.w*0.5,water,0.04)}
+ }
+function drawLakeItem(li){const l=WD.lakes[li],water=shade([62,118,160],1,0.08),bank=shade([122,112,84],0.9,0.1),z=WD.terrainHeight((l.x0+l.x1)/2,(l.y0+l.y1)/2);
+ const ring=(f,col,lift)=>{let ok=true;const cx=(l.x0+l.x1)/2,cy=(l.y0+l.y1)/2;const sc=l.p.map(q=>{const x=cx+(q[0]-cx)*f,y=cy+(q[1]-cy)*f,t=project([x,y,terrainH(x,y)+lift+0.4],cam,cv.width,cv.height);if(!t)ok=false;return t});if(!ok)return;g.fillStyle=col;g.beginPath();sc.forEach((q,k)=>k?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();g.fill()};
+ ring(1.04,bank,0.03);ring(1.0,water,0.05)}
+function drawLinear(d,R){if(WD.real){drawRealLinear(d,R);return}
+ const STEP=12,gx=Math.floor(d[0]/60)*60,gy=Math.floor(d[1]/60)*60,x0=Math.floor((gx-R)/STEP)*STEP,x1=gx+R,y0=Math.floor((gy-R)/STEP)*STEP,y1=gy+R,cellK=gx+':'+gy;
+ const dust=shade([176,150,108],1,0.05),verge=shade([112,138,74],0.95,0.06),bank=shade([122,112,84],0.9,0.15),water=shade([62,118,160],1,0.1);
+ {const pts=centreLine('river',x0,x1,STEP);ribbonSegs(0,'rb'+cellK,pts,WD.RIVER_HALF+0.4,bank,0.02);ribbonSegs(1,'rw'+cellK,pts,WD.RIVER_HALF-0.2,water,0.04);ribbonSegs(2,'rs'+cellK,pts,1.4,'rgba(190,226,244,0.28)',0.06)}
+ for(let i=0;i<WD.PONDS;i++){const p=WD.pond(i);if(Math.hypot(p.x-d[0],p.y-d[1])<=R+40)emit(p.x,p.y,{t:6,i})}
+ for(const kind of['main','c1','c2']){const pts=kind==='main'?centreLine('main',x0,x1,STEP):centreLine(kind,y0,y1,STEP);if(pts.length<2)continue;
+  ribbonSegs(3,kind+'v'+cellK,pts,WD.ROAD_HALF+1.6,verge,0.015);ribbonSegs(4,kind+'d'+cellK,pts,WD.ROAD_HALF,dust,0.04);ribbonSegs(5,kind+'u'+cellK,pts,0.45,'rgba(120,98,70,0.30)',0.06)}
+ for(const b of BR)if(Math.hypot(b.x-d[0],b.y-d[1])<=R)emit(b.x,b.y,{t:7,b})}
+const PR=new Map();function pondRing(i,r,lift){const k=i+':'+r+':'+lift;let v=PR.get(k);if(!v){const p=WD.pond(i);v=[];for(let n=0;n<24;n++){const a=n/24*Math.PI*2,x=p.x+Math.cos(a)*r,y=p.y+Math.sin(a)*r;v.push([x,y,terrainH(x,y)+lift])}PR.set(k,v)}return v}
+const BR=[];function findBridges(){for(const kind of['c1','c2']){let best=null,bd=1e9;for(let y=-700;y<=700;y+=1){const x=WD.crossRoadX(kind==='c1'?0:1,y);if(WD.valleyDist(x,y)>WD.ROAD_LIMIT)continue;const dd=Math.abs(y-WD.riverY(x));if(dd<bd){bd=dd;best={x,y:WD.riverY(x),kind}}}if(best)BR.push(best)}}
+findBridges();
+function drawHedges(d,R){if(WD.real)return;const PX=WD.PARCEL_X,PY=WD.PARCEL_Y,gx=Math.floor((d[0]-R)/PX),gx1=Math.floor((d[0]+R)/PX),gy=Math.floor((d[1]-R)/PY),gy1=Math.floor((d[1]+R)/PY);
+ for(let i=gx;i<=gx1+1;i++)for(let j=gy;j<=gy1+1;j++){const x=i*PX,y=j*PY;
+  for(const e of [[x,y,x+PX,y],[x,y,x,y+PY]]){const ax=e[0],ay=e[1],bx=e[2],by=e[3],dist=Math.hypot((ax+bx)/2-d[0],(ay+by)/2-d[1]);if(dist>R+40||!hedgeOk(ax,ay,bx,by))continue;
+   for(let t=0;t<4;t++){const x0=ax+(bx-ax)*t/4,y0=ay+(by-ay)*t/4,x1=ax+(bx-ax)*(t+1)/4,y1=ay+(by-ay)*(t+1)/4,mx=(x0+x1)/2,my=(y0+y1)/2,dd=Math.hypot(mx-d[0],my-d[1]);
+    if(dd>R)continue;emit(mx,my,{t:8,x0,y0,x1,y1,band:dd<120?0:(dd<220?1:2)})}}}}
+const OC=new Map();   // static scenery per cell: what stands in it is a pure function of the cell, so decide once
+function cellKey(a,ix,iy){return a+':'+ix+':'+iy}
+function memo(key,fn){let v=OC.get(key);if(v===undefined){v=fn();if(OC.size>200000)OC.clear();OC.set(key,v)}return v}
+function treeCell(ix,iy,CELL,TREE){return memo(cellKey('t',ix,iy),()=>{const x=ix*CELL+WD.hash2(ix,iy,1)*CELL,y=iy*CELL+WD.hash2(ix,iy,2)*CELL;
+  const z=WD.zoneAt(x,y),dn=TREE[z];if(!dn){ if(z===3&&WD.hash2(ix,iy,41)<0.3){const zz=terrainH(x,y);return{t:0,x,y,z:zz,s:6+3*WD.hash2(ix,iy,4),v:WD.hash2(ix,iy,6),conifer:false,willow:true}}return null}
+  let px=x,py=y;if(z===12){const SP=6;px=Math.round(x/SP)*SP+(WD.hash2(ix,iy,7)-0.5)*1.2;py=Math.round(y/SP)*SP+(WD.hash2(ix,iy,8)-0.5)*1.2;   // young park trees stand on a regular 6 m grid
+   if(Math.hypot(px-x,py-y)>CELL*0.7)return null}
+  const r=WD.hash2(ix,iy,3);if(r>dn[0]+dn[1])return null;if(WD.roadDist(px,py)<WD.ROAD_HALF+(WD.real?1.5:3)||WD.waterDistance(px,py)<3||Math.hypot(px,py)<WD.PAD_R+6)return null;
+  if(WD.real&&WD.houseNear&&WD.houseNear(px,py,3))return null;
+  const zz=terrainH(px,py);return{t:0,x:px,y:py,z:zz,s:(z===7||z===11?7+7*WD.hash2(ix,iy,4):(z===12?3.2+2.2*WD.hash2(ix,iy,4):5+4*WD.hash2(ix,iy,4))),v:WD.hash2(ix,iy,6),conifer:r>dn[0]||zz>110}})}
+function rowTrees(bx,by,BS){const out=[];if(!WD.real||!WD.treerows)return out;const x0=bx*BS,y0=by*BS;
+ for(let ri=0;ri<WD.treerows.length;ri++){const P=WD.treerows[ri];let acc=0;for(let k=0;k<P.length-1;k++){const ax=P[k][0],ay=P[k][1],cx=P[k+1][0],cy=P[k+1][1],L=Math.hypot(cx-ax,cy-ay);let t=(5-acc%5)%5;
+   for(;t<L;t+=5){const x=ax+(cx-ax)*t/L,y=ay+(cy-ay)*t/L;if(x>=x0&&x<x0+BS&&y>=y0&&y<y0+BS)out.push({t:0,x,y,z:terrainH(x,y),s:6.5+1.5*WD.hash2(ri,Math.round(t),9),v:WD.hash2(ri,Math.round(t),6),conifer:false})}acc+=L}}
+ return out}
+function flowerCell(ix,iy,CELL){return memo(cellKey('f',ix,iy),()=>{const x=ix*CELL+WD.hash2(ix,iy,21)*CELL,y=iy*CELL+WD.hash2(ix,iy,22)*CELL,fh=WD.flowerHill(x,y);if(fh<0.3||WD.hash2(ix,iy,23)>fh*0.5)return null;
+  return{t:3,x,y,z:terrainH(x,y),c:WD.hash2(Math.floor(x/22),Math.floor(y/22),24)*0.7+WD.hash2(ix,iy,25)*0.3}})}
+function reedCell(ix,iy,CELL){return memo(cellKey('r',ix,iy),()=>{const x=ix*CELL+WD.hash2(ix,iy,31)*CELL,y=iy*CELL+WD.hash2(ix,iy,32)*CELL,wd=WD.waterDistance(x,y);if(wd<0.3||wd>3.5||WD.hash2(ix,iy,33)>0.55)return null;return{t:4,x,y,z:terrainH(x,y)}})}
+function hedgeOk(ax,ay,bx,by){return memo('h:'+ax+':'+ay+':'+bx+':'+by,()=>{for(const t of[0,0.25,0.5,0.75,1]){const x=ax+(bx-ax)*t,y=ay+(by-ay)*t;if(WD.zoneAt(x,y,terrainH(x,y))!==9||WD.roadDist(x,y)<8||WD.waterDistance(x,y)<6)return false}return true})}
+const RINGS=[{cell:9,rad:120},{cell:26,rad:400},{cell:80,rad:1300},{cell:250,rad:4200}];
+let cellList=null,cellKeyLast='',cellD=[0,0];
+function buildCells(d){ // candidate cells around d; the view test happens per frame, this list only changes when the camera moves a cell
+ const list=[];for(let ri=0;ri<RINGS.length;ri++){const {cell,rad}=RINGS[ri],inner=ri?RINGS[ri-1].rad-cell*1.6:0,gx=Math.floor(d[0]/cell),gy=Math.floor(d[1]/cell),n=Math.ceil(rad/cell);
+  for(let i=-n;i<=n;i++)for(let j=-n;j<=n;j++){const x0=(gx+i)*cell,y0=(gy+j)*cell,dist=Math.hypot(x0+cell/2-d[0],y0+cell/2-d[1]);if(dist>rad||dist<inner)continue;list.push({x0,y0,cell,ri,dist,cx:x0+cell/2,cy:y0+cell/2,hm:0,info:null,h00:0,h10:0,h11:0,h01:0,ready:false})}}
+ return list}
+const TREE={7:[0.12,0.70],8:[0.01,0.10],10:[0.012,0.004],2:[0.12,0.01],3:[0.0,0.0],9:[0.0,0.0],4:[0.02,0.0],11:[0.30,0.62],12:[0.07,0.0],13:[0.0,0.0],14:[0.0,0.0],15:[0,0],16:[0.0,0.0],17:[0,0],18:[0,0],19:[0.05,0.0],20:[0,0]};   // park wood is dense; park grass has the regularly planted young trees
+const OB=new Map();
+function objBlock(bx,by,BS){const k=bx+':'+by;let v=OB.get(k);if(v)return v;v={trees:[],flowers:[],reeds:[]};
+ const x0=bx*BS,y0=by*BS;
+ for(const o of rowTrees(bx,by,BS))v.trees.push(o);
+ {const CELL=9,i0=Math.floor(x0/CELL),i1=Math.floor((x0+BS)/CELL),j0=Math.floor(y0/CELL),j1=Math.floor((y0+BS)/CELL);for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const o=treeCell(i,j,CELL,TREE);if(o&&o.x>=x0&&o.x<x0+BS&&o.y>=y0&&o.y<y0+BS)v.trees.push(o)}}
+ {const CELL=3.2,i0=Math.floor(x0/CELL),i1=Math.floor((x0+BS)/CELL),j0=Math.floor(y0/CELL),j1=Math.floor((y0+BS)/CELL);const cx=x0+BS/2,cy=y0+BS/2;if(WD.flowerHill(cx,cy)>0.05||WD.flowerHill(x0,y0)>0.05||WD.flowerHill(x0+BS,y0+BS)>0.05||WD.flowerHill(x0+BS,y0)>0.05||WD.flowerHill(x0,y0+BS)>0.05)for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const o=flowerCell(i,j,CELL);if(o&&o.x>=x0&&o.x<x0+BS&&o.y>=y0&&o.y<y0+BS)v.flowers.push(o)}}
+ {const CELL=4,i0=Math.floor(x0/CELL),i1=Math.floor((x0+BS)/CELL),j0=Math.floor(y0/CELL),j1=Math.floor((y0+BS)/CELL);const wdc=WD.waterDistance(x0+BS/2,y0+BS/2);if(wdc<BS*0.9)for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const o=reedCell(i,j,CELL);if(o&&o.x>=x0&&o.x<x0+BS&&o.y>=y0&&o.y<y0+BS)v.reeds.push(o)}}
+ if(OB.size>4000)OB.clear();OB.set(k,v);return v}
+// ---- Painter's order, shared by everything. Each detail ring has its own depth buckets (fine near the camera, coarse far away); buckets are drawn
+// far to near, ring by ring from the coarsest. Inside one bucket the order is: ground cells, strips (river, road), ponds, bridges, hedges, then standing objects
+// (trees, houses, vehicles, flowers...). A ground cell that is nearer than an object is drawn later and covers it, which is exactly what the drawn polygons hide.
+const FP={cs:1,sn:0,CT:1,ST:0,fK:1,cx:0,cy:0};let curD=[0,0,0],OBF=null;
+const RSTEP=RINGS.map(r=>r.cell/6),RNB=RINGS.map((r,i)=>Math.ceil((r.rad*2+r.cell*4)/(r.cell/6))+2),ROFF=[];let NBT=0;for(let ri=RINGS.length-1;ri>=0;ri--){ROFF[ri]=NBT;NBT+=RNB[ri]}
+function slotOf(ri,dep){const i=Math.floor((RINGS[ri].rad+RINGS[ri].cell*2-dep)/RSTEP[ri]);return ROFF[ri]+Math.max(0,Math.min(RNB[ri]-1,i))}
+function drawnH(x,y,ri){const C=RINGS[ri].cell,ix=Math.floor(x/C),iy=Math.floor(y/C),fx=x/C-ix,fy=y/C-iy,h00=latH(ix*C,iy*C,C),h10=latH((ix+1)*C,iy*C,C),h01=latH(ix*C,(iy+1)*C,C),h11=latH((ix+1)*C,(iy+1)*C,C);return h00+(h10-h00)*fx+(h01-h00)*fy+(h00-h10-h01+h11)*fx*fy}
+// An item is filed under the SAME ring and the SAME grid cell that carries it on screen, in the depth slot of that cell's centre. Its cell is drawn first, every nearer
+// cell later, so ground that is nearer than the item's own cell always covers it. Items that stand on the ground sit on the drawn surface, not on the exact terrain.
+function emit(x,y,it){const dist=Math.hypot(x-cellD[0],y-cellD[1]);let ri=0;while(ri<RINGS.length&&dist>RINGS[ri].rad)ri++;if(ri>=RINGS.length)return;
+ const C=RINGS[ri].cell,cx=(Math.floor(x/C)+0.5)*C,cy=(Math.floor(y/C)+0.5)*C,dep=(cx-cam.x)*FP.sn+(cy-cam.y)*FP.cs;if(dep<-C*2)return;
+ it.ri=ri;if(it.t<=4&&it.t!==5){it.z=drawnH(it.x,it.y,ri);it.dz=toCam([it.x,it.y,it.z],cam)[2]}
+ const s=slotOf(ri,dep);(OBF[s]||(OBF[s]=[])).push(it)}
+function pr3(A,i){const dx=A[i]-cam.x,dy=A[i+1]-cam.y,dz=A[i+2]-cam.z,dep=dx*FP.sn+dy*FP.cs,D=dep*FP.CT-dz*FP.ST;if(D<NEAR)return null;return[FP.cx+(dx*FP.cs-dy*FP.sn)/D*FP.fK,FP.cy-(dz*FP.CT+dep*FP.ST)/D*FP.fK]}
+function quadPath(it){const k=it.k*3,a=pr3(it.L,k),b=pr3(it.L,k+3),c=pr3(it.R,k+3),e=pr3(it.R,k);if(!a||!b||!c||!e)return false;g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.lineTo(c[0],c[1]);g.lineTo(e[0],e[1]);g.closePath();return true}
+function drawPondItem(i){const p=WD.pond(i),bank=shade([122,112,84],0.9,0.1),water=shade([62,118,160],1,0.08);
+ for(const [r,col,lift] of [[p.r+3.5,bank,0.03],[p.r,water,0.05],[p.r*0.55,'rgba(170,214,236,0.22)',0.07]]){let ok=true;const sc=pondRing(i,r,lift).map(q=>{const t=project(q,cam,cv.width,cv.height);if(!t)ok=false;return t});if(!ok)continue;g.fillStyle=col;g.beginPath();sc.forEach((q,k)=>k?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();g.fill()}}
+function drawBridgeItem(b){const x=b.x,y=b.y,deck=terrainH(x,y-WD.RIVER_HALF-8)+0.35,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5;
+ poly([[x-hw,y-hl,deck],[x+hw,y-hl,deck],[x+hw,y+hl,deck],[x-hw,y+hl,deck]],shade([130,102,70],1,0.08),0);
+ for(const sd of[-1,1]){const p0=[x+sd*hw,y-hl,deck],p1=[x+sd*hw,y+hl,deck];poly([p0,p1,[p1[0],p1[1],deck+0.9],[p0[0],p0[1],deck+0.9]],shade([96,70,48],1,0.08),0)}}
+function flush(items){let strips=null,ponds=null,bridges=null,hedges=null,objs=null;
+ for(const it of items){switch(it.t){case 5:(strips||(strips=[])).push(it);break;case 6:(ponds||(ponds=[])).push(it);break;case 7:(bridges||(bridges=[])).push(it);break;case 8:(hedges||(hedges=[])).push(it);break;case 9:(ponds||(ponds=[])).push(it);break;default:(objs||(objs=[])).push(it)}}
+ if(strips){strips.sort((a,b)=>a.layer-b.layer);let i=0;while(i<strips.length){const ly=strips[i].layer;g.fillStyle=strips[i].fill;g.beginPath();let any=false,j=i;while(j<strips.length&&strips[j].layer===ly){if(quadPath(strips[j]))any=true;j++}if(any)g.fill();i=j}}
+ if(ponds)for(const it of ponds){if(it.li!==undefined)drawLakeItem(it.li);else drawPondItem(it.i)}
+ if(bridges)for(const it of bridges)drawBridgeItem(it.b);
+ if(hedges){const W=cv.width,H=cv.height,cols=[shade([56,92,48],0.9,0.05),shade([56,92,48],0.9,0.25),shade([56,92,48],0.9,0.45)];g.lineCap='round';
+  for(let band=0;band<3;band++){let w=0,cnt=0;const seg=[];for(const it of hedges){if(it.band!==band)continue;const a=project([it.x0,it.y0,terrainH(it.x0,it.y0)+0.6],cam,W,H),b=project([it.x1,it.y1,terrainH(it.x1,it.y1)+0.6],cam,W,H);if(!a||!b)continue;seg.push(a,b);w+=Math.min(a[2],b[2]);cnt++}
+   if(!cnt)continue;g.strokeStyle=cols[band];g.lineWidth=Math.max(1,Math.min(6,1.6*H*0.9/(w/cnt)*0.5));g.beginPath();for(let k=0;k<seg.length;k+=2){g.moveTo(seg[k][0],seg[k][1]);g.lineTo(seg[k+1][0],seg[k+1][1])}g.stroke()}}
+ if(objs){objs.sort((a,b)=>b.dz-a.dz);const tsec=playT/1000;
+  for(const o of objs){const dist=Math.hypot(o.x-curD[0],o.y-curD[1]);if(o.t===0&&o.s*cv.height*0.9/o.dz<3)continue;const haze=Math.pow(Math.min(1,dist/900),1.2)*0.7;
+   if(o.t===0)drawTree(o,haze);else if(o.t===1)drawHouse(o.h,o.z,haze,o.ri);else if(o.t===3)drawFlower(o,haze);else if(o.t===4)drawReed(o,haze);else drawVehicle(o.v,o.z,haze,tsec,o.ri)}}}
+function addObj(o){o.dz=toCam([o.x,o.y,o.z],cam)[2];if(o.dz<NEAR*2)return;emit(o.x,o.y,o)}
+function collectObjects(d){const R=330,BS=64,bx0=Math.floor((d[0]-R)/BS),bx1=Math.floor((d[0]+R)/BS),by0=Math.floor((d[1]-R)/BS),by1=Math.floor((d[1]+R)/BS);
+ for(let bx=bx0;bx<=bx1;bx++)for(let by=by0;by<=by1;by++){const blk=objBlock(bx,by,BS),dist=Math.hypot((bx+0.5)*BS-d[0],(by+0.5)*BS-d[1]);
+  for(const o of blk.trees)if(Math.abs(o.x-d[0])<=R&&Math.abs(o.y-d[1])<=R)addObj(o);
+  if(dist<170)for(const o of blk.flowers)addObj(o);
+  if(dist<130)for(const o of blk.reeds)addObj(o)}
+ if(WD.real){const gx0=Math.floor((d[0]-R-100+WD.half)/300),gx1=Math.floor((d[0]+R+100+WD.half)/300),gy0=Math.floor((d[1]-R-100+WD.half)/300),gy1=Math.floor((d[1]+R+100+WD.half)/300);
+  for(let gx=gx0;gx<=gx1;gx++)for(let gy=gy0;gy<=gy1;gy++){const a=WD.bld.get(gx+':'+gy);if(a)for(const i of a){const h=WD.houseAt(i);if(Math.hypot(h.x-d[0],h.y-d[1])<R+60)addObj({t:1,h,z:terrainH(h.x,h.y),x:h.x,y:h.y})}}}
+ for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);if(Math.hypot(v.x-d[0],v.y-d[1])>R+120)continue;for(let k=0;k<v.houses;k++){const h=WD.house(vi,k);if(Math.hypot(h.x-d[0],h.y-d[1])<R+60)addObj({t:1,h,z:terrainH(h.x,h.y),x:h.x,y:h.y})}}
+ const tsec=playT/1000;for(let i=0;i<WD.VEHICLES;i++){const v=WD.vehicleAt(i,tsec);if(Math.hypot(v.x-d[0],v.y-d[1])<900)addObj({t:2,v,x:v.x,y:v.y,z:terrainH(v.x,v.y)})}}
+function drawWorld(d,now){
+ const W=cv.width,H=cv.height;
+ const key=Math.floor(d[0]/9)+':'+Math.floor(d[1]/9);if(key!==cellKeyLast||!cellList){cellKeyLast=key;cellList=buildCells(d);cellD=[d[0],d[1]]}
+ const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),fK=H*0.9,cxs=W/2,cys=H*CYF,cx0=cam.x,cy0=cam.y,cz0=cam.z;
+ FP.cs=cs;FP.sn=sn;FP.CT=CT;FP.ST=ST;FP.fK=fK;FP.cx=cxs;FP.cy=cys;curD=d;
+ const buckets=new Array(NBT).fill(null);OBF=new Array(NBT).fill(null);
+ const L=cellList;for(let n=0;n<L.length;n++){const q=L[n],dx=q.cx-cx0,dy=q.cy-cy0,dep=dx*sn+dy*cs,rx=dx*cs-dy*sn,C=q.cell;
+  if(dep<-C*1.5)continue;if(Math.abs(rx)>dep*1.9+C*3&&dep<q.dist+1)continue;
+  const sl=slotOf(q.ri,dep);q.next=buckets[sl];buckets[sl]=q;q.depth=dep}
+ drawLinear(d,480);drawHedges(d,320);collectObjects(d);
+ for(let b=0;b<NBT;b++){for(let q=buckets[b];q;q=q.next){const C=q.cell,x0=q.x0,y0=q.y0;
+  if(!q.ready){q.h00=latH(x0,y0,C);q.h10=latH(x0+C,y0,C);q.h11=latH(x0+C,y0+C,C);q.h01=latH(x0,y0+C,C);q.hm=(q.h00+q.h10+q.h11+q.h01)/4;q.info=cellInfo(x0,y0,C,q.hm);
+   const sx=(q.h10+q.h11-q.h00-q.h01)/(2*C),sy=(q.h01+q.h11-q.h00-q.h10)/(2*C);q.light=Math.max(0.55,Math.min(1.14,0.86+(-sx*0.9-sy*0.55)*1.1));q.hazeV=Math.pow(Math.min(1,q.dist/3800),1.35)*0.82;q.ready=true;q.style=null}
+  let ax=x0-cx0,ay=y0-cy0,dp0=ax*sn+ay*cs,X0=ax*cs-ay*sn,Y0=(q.h00-cz0)*CT+dp0*ST,D0=dp0*CT-(q.h00-cz0)*ST;
+  ax=x0+C-cx0;ay=y0-cy0;let dp1=ax*sn+ay*cs,X1=ax*cs-ay*sn,Y1=(q.h10-cz0)*CT+dp1*ST,D1=dp1*CT-(q.h10-cz0)*ST;
+  ax=x0+C-cx0;ay=y0+C-cy0;let dp2=ax*sn+ay*cs,X2=ax*cs-ay*sn,Y2=(q.h11-cz0)*CT+dp2*ST,D2=dp2*CT-(q.h11-cz0)*ST;
+  ax=x0-cx0;ay=y0+C-cy0;let dp3=ax*sn+ay*cs,X3=ax*cs-ay*sn,Y3=(q.h01-cz0)*CT+dp3*ST,D3=dp3*CT-(q.h01-cz0)*ST;
+  if(D0<NEAR&&D1<NEAR&&D2<NEAR&&D3<NEAR)continue;
+  if(D0<NEAR){const k=NEAR/Math.max(0.01,D0);X0*=k;Y0*=k;D0=NEAR}if(D1<NEAR){const k=NEAR/Math.max(0.01,D1);X1*=k;Y1*=k;D1=NEAR}if(D2<NEAR){const k=NEAR/Math.max(0.01,D2);X2*=k;Y2*=k;D2=NEAR}if(D3<NEAR){const k=NEAR/Math.max(0.01,D3);X3*=k;Y3*=k;D3=NEAR}
+  const p0x=cxs+X0/D0*fK,p0y=cys-Y0/D0*fK,p1x=cxs+X1/D1*fK,p1y=cys-Y1/D1*fK,p2x=cxs+X2/D2*fK,p2y=cys-Y2/D2*fK,p3x=cxs+X3/D3*fK,p3y=cys-Y3/D3*fK;
+  const mnx=Math.min(p0x,p1x,p2x,p3x),mxx=Math.max(p0x,p1x,p2x,p3x),mny=Math.min(p0y,p1y,p2y,p3y),mxy=Math.max(p0y,p1y,p2y,p3y);
+  if(mxx<-4||mnx>W+4||mxy<-4||mny>H+4||(mxx-mnx)*(mxy-mny)<0.6||mxx-mnx>W*6)continue;
+  let fs=q.style;if(fs===null){fs=q.style=style(q.info.col,q.light,q.hazeV)}
+  g.fillStyle=fs;g.beginPath();g.moveTo(p0x,p0y);g.lineTo(p1x,p1y);g.lineTo(p2x,p2y);g.lineTo(p3x,p3y);g.closePath();g.fill();if(q.ri>0){g.strokeStyle=fs;g.lineWidth=1;g.stroke()}}
+  const it=OBF[b];if(it)flush(it)}}
+const FCOL=[[226,86,116],[244,214,86],[246,246,250],[160,112,214],[240,140,60]];
+function drawFlower(o,haze){const p=project([o.x,o.y,o.z+0.18],cam,cv.width,cv.height);if(!p)return;const r=Math.max(1,0.16*cv.height*0.9/p[2]),col=FCOL[Math.floor(o.c*3)%3+0];g.fillStyle=shade(col,1.0,haze);g.beginPath();g.arc(p[0],p[1],r,0,7);g.fill();if(r>2.2){g.fillStyle=shade([250,220,90],1,haze);g.beginPath();g.arc(p[0],p[1],r*0.35,0,7);g.fill()}}
+function drawReed(o,haze){const a=project([o.x,o.y,o.z],cam,cv.width,cv.height),b=project([o.x,o.y,o.z+1.5],cam,cv.width,cv.height);if(!a||!b)return;g.strokeStyle=shade([120,134,70],1,haze);g.lineWidth=Math.max(1,0.07*cv.height*0.9/a[2]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}
+function poly(pts,fill,haze){const sc=pts.map(p=>project(p,cam,cv.width,cv.height));if(sc.some(p=>!p))return;g.fillStyle=fill;g.beginPath();sc.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill()}
+// A face of a convex solid is drawn only if its outward side looks at the camera. The normal is oriented away from the solid's centre, so vertex order does not matter.
+function polyC(pts,fill,ctr){const a=pts[0],b=pts[1],c=pts[2];let nx=(b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]),ny=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]),nz=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ let mx=0,my=0,mz=0;for(const p of pts){mx+=p[0];my+=p[1];mz+=p[2]}mx/=pts.length;my/=pts.length;mz/=pts.length;
+ if(nx*(mx-ctr[0])+ny*(my-ctr[1])+nz*(mz-ctr[2])<0){nx=-nx;ny=-ny;nz=-nz}
+ if(nx*(cam.x-mx)+ny*(cam.y-my)+nz*(cam.z-mz)<=0)return;poly(pts,fill,0)}
+let BBX=1,BBY=0;const bbp=(x,y,w,z)=>[x+w*BBX,y+w*BBY,z];   // points on a plane that always faces the camera
+function drawTree(o,haze){const {x,y,z,s,v,conifer,willow}=o,trunk=[90,62,40],leaf=conifer?[38+v*14,88+v*20,52]:(willow?[112+v*30,140+v*20,72]:[70+v*40,118+v*30,48]);BBX=Math.cos(cam.yaw);BBY=Math.sin(cam.yaw);
+ poly([bbp(x,y,-0.25,z),bbp(x,y,0.25,z),bbp(x,y,0.25,z+s*0.32),bbp(x,y,-0.25,z+s*0.32)],shade(trunk,0.9,haze),haze);
+ if(conifer){for(let k=0;k<3;k++){const zb=z+s*(0.22+k*0.24),w=s*(0.30-k*0.07),zt=zb+s*0.38;poly([bbp(x,y,-w,zb),bbp(x,y,w,zb),[x,y,zt]],shade(leaf,0.8+k*0.1,haze),haze)}}
+ else{const c=project([x,y,z+s*0.62],cam,cv.width,cv.height);if(c){const r=Math.max(1.5,s*0.33*cv.height*0.9/c[2]);g.fillStyle=shade(leaf,0.95,haze);g.beginPath();g.ellipse(c[0],c[1],r,r*0.9,0,0,7);g.fill();g.fillStyle=shade(leaf,1.15,haze);g.beginPath();g.ellipse(c[0]-r*0.2,c[1]-r*0.25,r*0.6,r*0.5,0,0,7);g.fill()}}}
+const WALLS=[[196,176,140],[170,130,96],[208,200,184],[150,120,90]],ROOFS=[[132,62,48],[96,70,56],[120,84,58],[74,78,70]];
+function drawHouse(h,z0,haze,ri){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,wall=WALLS[Math.floor(h.wall*4)%4],roof=ROOFS[Math.floor(h.roof*4)%4],wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);
+ let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]])z=Math.min(z,drawnH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c,ri===undefined?0:ri));   // stand on the lowest corner of the drawn ground
+ const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],ctr=P(0,0,wh*0.5+rh*0.3);
+ const A=P(-hw,-hd,-1.2),B=P(hw,-hd,-1.2),C=P(hw,hd,-1.2),D=P(-hw,hd,-1.2),A2=P(-hw,-hd,wh),B2=P(hw,-hd,wh),C2=P(hw,hd,wh),D2=P(-hw,hd,wh),R1=P(-hw,0,wh+rh),R2=P(hw,0,wh+rh);   // walls reach 1.2 m below the base: no gap on a slope
+ polyC([A,B,B2,A2],shade(wall,0.78,haze),ctr);polyC([B,C,C2,B2],shade(wall,0.62,haze),ctr);polyC([C,D,D2,C2],shade(wall,0.74,haze),ctr);polyC([D,A,A2,D2],shade(wall,0.88,haze),ctr);
+ polyC([A2,B2,R2,R1],shade(roof,0.95,haze),ctr);polyC([D2,C2,R2,R1],shade(roof,0.72,haze),ctr);polyC([A2,D2,R1],shade(wall,0.8,haze),ctr);polyC([B2,C2,R2],shade(wall,0.66,haze),ctr);
+ if(h.kind===0){const dp=P(-hw*0.25,-hd-0.04,0),dq=P(hw*0.05,-hd-0.04,0),dr=P(hw*0.05,-hd-0.04,2.1),ds=P(-hw*0.25,-hd-0.04,2.1);polyC([dp,dq,dr,ds],shade([70,48,34],0.9,haze),ctr)}}
+const VCOL=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];
+function drawVehicle(v,z,haze,tsec){const k=v.kind,L=[4.2,7.5,3.8,3.6,1.8][k],Wd=[1.8,2.4,2.0,1.6,0.6][k],Ht=[1.5,3.0,2.4,1.2,1.1][k],c=Math.cos(v.heading),s=Math.sin(v.heading),col=VCOL[k];
+ const gz=terrainH(v.x,v.y),P=(u,w,h)=>{const x=v.x+u*c-w*s,y=v.y+u*s+w*c;return[x,y,gz+(terrainH(x,y)-gz)*0.35+h]};   // follows the road gently: a car is a rigid body
+ const boxes=[];const body=(u0,u1,h0,h1,colr)=>boxes.push({u0,u1,h0,h1,colr,ctr:P((u0+u1)/2,0,(h0+h1)/2)});
+ if(k===0){body(-L/2,L/2,0.35,Ht*0.62,col);body(-L*0.22,L*0.22,Ht*0.62,Ht,[150,190,210])}
+ else if(k===1){body(-L/2,-L*0.12,0.5,Ht,[210,206,196]);body(-L*0.12,L/2,0.4,Ht*0.78,col);body(L*0.28,L/2,Ht*0.78,Ht*0.92,[150,190,210])}
+ else if(k===2){body(-L/2,L*0.2,0.5,Ht*0.55,col);body(-L*0.1,L*0.2,Ht*0.55,Ht,[150,190,210])}
+ else if(k===3){body(-L/2,L/2,0.4,Ht,col);body(-L/2,L/2,Ht,Ht+0.45,[198,170,92])}
+ else body(-L/2,L/2,0.3,Ht,col);
+ const lat=(cam.x-v.x)*(-s)+(cam.y-v.y)*c,fwd=(cam.x-v.x)*c+(cam.y-v.y)*s;   // which side / end of the vehicle the camera is on
+ const wheels=[];for(const side of[-1,1]){wheels.push([-L*0.3,side,k===2?0.9:0.38]);wheels.push([L*0.3,side,k===2?0.55:0.38])}
+ const drawWheel=w=>{const p=project(P(w[0],w[1]*Wd/2,w[2]),cam,cv.width,cv.height);if(p){const rr=Math.max(1,w[2]*cv.height*0.9/p[2]);g.fillStyle=shade([30,30,32],1,haze);g.beginPath();g.arc(p[0],p[1],rr,0,7);g.fill()}};
+ for(const w of wheels)if(w[1]*lat<=0)drawWheel(w);                                   // wheels on the far side: drawn first, the body then covers them
+ boxes.sort((a,b)=>((b.ctr[0]-cam.x)**2+(b.ctr[1]-cam.y)**2+(b.ctr[2]-cam.z)**2)-((a.ctr[0]-cam.x)**2+(a.ctr[1]-cam.y)**2+(a.ctr[2]-cam.z)**2));
+ for(const b of boxes){const a=[P(b.u0,-Wd/2,b.h0),P(b.u1,-Wd/2,b.h0),P(b.u1,Wd/2,b.h0),P(b.u0,Wd/2,b.h0)],t=[P(b.u0,-Wd/2,b.h1),P(b.u1,-Wd/2,b.h1),P(b.u1,Wd/2,b.h1),P(b.u0,Wd/2,b.h1)];
+  polyC([a[0],a[1],t[1],t[0]],shade(b.colr,0.85,haze),b.ctr);polyC([a[1],a[2],t[2],t[1]],shade(b.colr,0.62,haze),b.ctr);polyC([a[2],a[3],t[3],t[2]],shade(b.colr,0.7,haze),b.ctr);polyC([a[3],a[0],t[0],t[3]],shade(b.colr,0.9,haze),b.ctr);polyC(t,shade(b.colr,1.08,haze),b.ctr)}
+ for(const w of wheels)if(w[1]*lat>0)drawWheel(w);                                    // near-side wheels on top of the body
+ if((k===0||k===1)&&fwd>0){const hl=project(P(L/2,Wd*0.3,0.7),cam,cv.width,cv.height),hr=project(P(L/2,-Wd*0.3,0.7),cam,cv.width,cv.height);g.fillStyle='rgba(255,240,170,0.95)';for(const p of[hl,hr])if(p){g.beginPath();g.arc(p[0],p[1],Math.max(1,0.14*cv.height*0.9/p[2]),0,7);g.fill()}}   // headlights only when the front faces us
+ const sp=v.speed;if(sp>2){for(let i=0;i<4;i++){const age=((tsec*1.7+i*0.25)%1),back=L/2+1+age*7,p=project([v.x-Math.cos(v.heading)*back+Math.sin(v.heading)*(i-1.5)*0.5,v.y-Math.sin(v.heading)*back-Math.cos(v.heading)*(i-1.5)*0.5,z+0.5+age*1.6],cam,cv.width,cv.height);if(p){g.fillStyle=`rgba(196,176,140,${0.22*(1-age)*(1-haze)})`;g.beginPath();g.arc(p[0],p[1],Math.max(1,(1.2+age*2.2)*cv.height*0.9/p[2]),0,7);g.fill()}}}}
+
+// GL-BEGIN (generated by tools/embed_gl.py from tools/gl/*.js; edit those files)
+// ===== WebGL renderer (depth buffer). Every surface is a triangle with a depth test, so draw order can never be wrong. =====
+// Source lives in tools/gl/*.js; tools/embed_gl.py splices it into GamePage.h between the GL markers. The 2D canvas stays as an overlay (drone) and as a fallback.
+var GLV=null,GLWHY='';
+const GPAL=`const vec3 PAL[16]=vec3[16](vec3(22,40,74),vec3(52,96,150),vec3(110,164,206),vec3(178,214,234),vec3(30,58,38),vec3(54,98,56),vec3(92,142,66),vec3(150,184,92),vec3(98,72,48),vec3(166,136,96),vec3(212,186,120),vec3(78,78,86),vec3(148,146,142),vec3(150,62,50),vec3(70,118,170),vec3(238,236,226));
+uniform int uRetro;
+// 16-colour palette + 4x4 ordered (Bayer) dither: the look of old 16-colour graphics. Nearest colour by a luma-weighted distance.
+vec3 retro(vec3 c){int x=int(mod(gl_FragCoord.x,4.)),y=int(mod(gl_FragCoord.y,4.));
+ float b[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);c+=(b[y*4+x]/16.-0.47)*0.075;
+ vec3 best=PAL[0];float bd=1e9;for(int i=0;i<16;i++){vec3 p=PAL[i]/255.;vec3 d=(c-p)*vec3(0.9,1.2,0.6);float e=dot(d,d);if(e<bd){bd=e;best=p;}}return best;}`;
+const GLS={
+vs:`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;
+uniform vec3 uCam;uniform vec4 uRot;uniform vec4 uProj;
+out vec3 vW;out vec3 vCol;
+void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*uRot.x,q1=d.z*uRot.z+dep*uRot.w,q2=dep*uRot.z-d.z*uRot.w;
+ gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol;}`,
+fs:`#version 300 es
+precision highp float;
+in vec3 vW;in vec3 vCol;out vec4 o;
+uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;
+`+GPAL+`
+void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
+ float dist=length(vW-uCam),l,fog;vec3 c;
+ if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));}else c=vCol;
+ if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
+ else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
+ vec3 col=mix(c*l,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
+ if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
+svs:`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
+sfs:`#version 300 es
+precision highp float;uniform vec2 uHz;out vec4 o;
+`+GPAL+`
+void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=vec3(26.,59.,92.)/255.,b=vec3(111.,160.,200.)/255.,c=vec3(143.,183.,214.)/255.;
+ vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
+ const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
+function glInit(){let gl=null;try{gl=$('gl').getContext('webgl2',{antialias:true,alpha:false,powerPreference:'high-performance'})}catch(e){}
+ if(!gl){GLWHY='trình duyệt không cấp WebGL2 (tăng tốc phần cứng tắt hoặc GPU bị chặn)';return false}
+ try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
+  GLV.emptyVao=gl.createVertexArray();const ext=gl.getExtension('EXT_texture_filter_anisotropic');GLV.aniso=ext?Math.min(8,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):0;GLV.anisoExt=ext;glResize();return true}
+ catch(e){console.log('GL init failed',e);GLWHY='lỗi shader/GPU: '+String(e.message).split('\n')[0].slice(0,90);GLV=null;return false}}
+// Retro look: render at a low fixed height, let the browser scale it up with hard pixels (CSS image-rendering), and cut colours to the 16-colour palette in the shader.
+let RETRO=localStorage.getItem('retro')==='1';const RETRO_H=270;
+function glResize(){if(!GLV||!GLV.gl)return;const c=GLV.gl.canvas;if(RETRO){c.height=RETRO_H;c.width=Math.max(2,Math.round(RETRO_H*cv.width/cv.height))}else{c.width=cv.width;c.height=cv.height}c.style.imageRendering=RETRO?'pixelated':'auto'}
+function setRetro(on){RETRO=on;localStorage.setItem('retro',on?'1':'0');glResize();$('rt').textContent='Màu: '+(on?'retro 16':'đầy đủ')}
+// ---- geometry builder: interleaved 16-byte vertices (3 float position, 3 byte colour, 1 pad) ----
+function Geo(cap){this.n=0;this.cap=Math.max(16,Math.ceil(cap||4096));   // always a whole number of vertices (a fractional size breaks the typed array)
+ this.buf=new ArrayBuffer(this.cap*16);this.f=new Float32Array(this.buf);this.u=new Uint8ClampedArray(this.buf)}
+Geo.prototype.v=function(x,y,z,c){if(this.n>=this.cap){const nb=new ArrayBuffer(Math.ceil(this.cap)*32);new Uint8Array(nb).set(new Uint8Array(this.buf));this.buf=nb;this.f=new Float32Array(nb);this.u=new Uint8ClampedArray(nb);this.cap*=2}
+ const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2]};
+Geo.prototype.tri=function(a,b,c,col){this.v(a[0],a[1],a[2],col);this.v(b[0],b[1],b[2],col);this.v(c[0],c[1],c[2],col)};
+Geo.prototype.quad=function(a,b,c,d,col){this.tri(a,b,c,col);this.tri(a,c,d,col)};
+Geo.prototype.box=function(P,col){this.quad(P[0],P[1],P[5],P[4],col);this.quad(P[1],P[2],P[6],P[5],col);this.quad(P[2],P[3],P[7],P[6],col);this.quad(P[3],P[0],P[4],P[7],col);this.quad(P[4],P[5],P[6],P[7],col)};
+function glUpload(geo,dynamic,into){const gl=GLV.gl;let m=into;if(!m){m={vao:gl.createVertexArray(),vb:gl.createBuffer(),n:0};gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,16,12)}
+ gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(geo.buf,0,geo.n*16),dynamic?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);m.n=geo.n;gl.bindVertexArray(null);return m}
+function glFree(m){if(m&&GLV){GLV.gl.deleteVertexArray(m.vao);GLV.gl.deleteBuffer(m.vb)}}
+function glDraw(m){if(!m||!m.n)return;const gl=GLV.gl;gl.bindVertexArray(m.vao);gl.drawArrays(gl.TRIANGLES,0,m.n)}
+
+// ---- Terrain: static triangle meshes, built once per world. Near mesh = fine cells around the origin, far mesh = coarse ring out to the mountains. ----
+// Small worlds (rural map, 1 km packs) are built once. A big real map (more than ~1.6 km across) is built in 400 m TILES around the drone and freed when far away.
+const TILE=400;
+function glBig(){return WD.real&&WD.half>1500}   // 1.4 km packs are small enough to build in one go
+// nh must be a whole number of cells, or the vertex grid has a fractional size and every index is off
+function glParams(){if(!WD.real)return{nh:720,nc:9,F:3200,fc:40};const nc=WD.half>600?9:5,want=glBig()?WD.half:(WD.half>600?Math.min(WD.half,720):Math.ceil(WD.half/40)*40);return{nh:Math.ceil(want/nc)*nc,nc,F:2600,fc:40}}
+const gcol=(x,y)=>latColour(Math.floor(x/9),Math.floor(y/9));
+// height of the DRAWN surface: bilinear on the same 9 m lattice the tiles use (triangle split matches the mesh)
+function glMeshH(x,y){if(glBig()){const c=9,gx=x/c,gy=y/c,i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j,h00=gridH(i,j),h10=gridH(i+1,j),h01=gridH(i,j+1),h11=gridH(i+1,j+1);return fx>=fy?h00+(h10-h00)*fx+(h11-h10)*fy:h00+(h11-h01)*fx+(h01-h00)*fy}
+ const T=GLV.T;if(!T)return terrainH(x,y);const nh=T.nh,c=T.nc,M=T.M;if(x<=-nh||x>=nh||y<=-nh||y>=nh)return terrainH(x,y);
+ const gx=(x+nh)/c,gy=(y+nh)/c,i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j,H=T.H,h00=H[j*M+i],h10=H[j*M+i+1],h01=H[(j+1)*M+i],h11=H[(j+1)*M+i+1];
+ return fx>=fy?h00+(h10-h00)*fx+(h11-h10)*fy:h00+(h11-h01)*fx+(h01-h00)*fy}
+const GH=new Map();function gridH(i,j){const k=i*100003+j;let v=GH.get(k);if(v===undefined){v=terrainH(i*9,j*9);if(GH.size>600000)GH.clear();GH.set(k,v)}return v}
+function glBuildTerrain(){if(glBig()){GLV.T=null;GH.clear();return}
+ const P=glParams(),nh=P.nh,c=P.nc,M=2*nh/c+1,H=new Float32Array(M*M),geo=new Geo(M*M*6);
+ for(let j=0;j<M;j++)for(let i=0;i<M;i++)H[j*M+i]=terrainH(-nh+i*c,-nh+j*c);
+ GLV.T={nh,nc:c,M,H};
+ for(let j=0;j<M-1;j++)for(let i=0;i<M-1;i++){const x0=-nh+i*c,y0=-nh+j*c,col=gcol(x0+c/2,y0+c/2),a=[x0,y0,H[j*M+i]],b=[x0+c,y0,H[j*M+i+1]],d=[x0+c,y0+c,H[(j+1)*M+i+1]],e=[x0,y0+c,H[(j+1)*M+i]];geo.tri(a,b,d,col);geo.tri(a,d,e,col)}
+ // skirt under the outer edge of the near mesh: hides the hairline between the two resolutions
+ const sk=(ax,ay,az,bx,by,bz,col,dp)=>geo.quad([ax,ay,az],[bx,by,bz],[bx,by,bz-dp],[ax,ay,az-dp],col);
+ for(let k=0;k<M-1;k++){const t=-nh+k*c,u=t+c;let col=gcol(t+c/2,-nh+c/2);sk(t,-nh,H[k],u,-nh,H[k+1],col,60);col=gcol(t+c/2,nh-c/2);sk(t,nh,H[(M-1)*M+k],u,nh,H[(M-1)*M+k+1],col,60);
+  col=gcol(-nh+c/2,t+c/2);sk(-nh,t,H[k*M],-nh,u,H[(k+1)*M],col,60);col=gcol(nh-c/2,t+c/2);sk(nh,t,H[k*M+M-1],nh,u,H[(k+1)*M+M-1],col,60)}
+ GLV.near=glUpload(geo,false);
+ const F=P.F,fc=P.fc,n=Math.round(2*F/fc),g2=new Geo(n*n*6),hh=new Map(),fh=(i,j)=>{const k=i*10007+j;let v=hh.get(k);if(v===undefined){v=terrainH(-F+i*fc,-F+j*fc);hh.set(k,v)}return v};
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){const x0=-F+i*fc,y0=-F+j*fc;if(x0>=-nh&&x0+fc<=nh&&y0>=-nh&&y0+fc<=nh)continue;const col=gcol(x0+fc/2,y0+fc/2),a=[x0,y0,fh(i,j)],b=[x0+fc,y0,fh(i+1,j)],d=[x0+fc,y0+fc,fh(i+1,j+1)],e=[x0,y0+fc,fh(i,j+1)];g2.tri(a,b,d,col);g2.tri(a,d,e,col)}
+ for(let k=0;k<n;k++){const t=-F+k*fc,u=t+fc;let col=gcol(t+fc/2,-F+fc/2);sk(t,-F,fh(k,0),u,-F,fh(k+1,0),col,400);col=gcol(t+fc/2,F-fc/2);sk(t,F,fh(k,n),u,F,fh(k+1,n),col,400);col=gcol(-F+fc/2,t+fc/2);sk(-F,t,fh(0,k),-F,u,fh(0,k+1),col,400);col=gcol(F-fc/2,t+fc/2);sk(F,t,fh(n,k),F,u,fh(n,k+1),col,400)}
+ GLV.far=glUpload(g2,false)}
+function glRibbon(geo,pts,half,lift,col,hf){const Z=hf||((x,y)=>glMeshH(x,y));if(pts.length<2)return;const n=pts.length;let pl=null,pr=null;
+ for(let i=0;i<n;i++){const p0=pts[Math.max(0,i-1)],p1=pts[Math.min(n-1,i+1)];let dx=p1[0]-p0[0],dy=p1[1]-p0[1];const l=Math.hypot(dx,dy)||1;dx/=l;dy/=l;const nx=-dy*half,ny=dx*half,lx=pts[i][0]+nx,ly=pts[i][1]+ny,rx=pts[i][0]-nx,ry=pts[i][1]-ny,L=[lx,ly,Z(lx,ly)+lift],R=[rx,ry,Z(rx,ry)+lift];
+  if(pl)geo.quad(pl,L,R,pr,col);pl=L;pr=R}}
+function glRuns(fn,a0,a1,step){const runs=[];let cur=[];for(let a=a0;a<=a1;a+=step){const p=fn(a);if(p){cur.push(p)}else if(cur.length){runs.push(cur);cur=[]}}if(cur.length)runs.push(cur);return runs}
+function glLinear(geo){const dust=[176,150,108],verge=[112,138,74],asph=[128,126,120],water=[62,118,160],bank=[122,112,84];
+ if(WD.real){for(const r of WD.roads){const pts=densify(r.p,3.5).filter(q=>!WD.lakeAt(q[0],q[1])),big=r.w>=7,half=Math.max(1.6,r.w*0.5);   // no road under water (long-line segments are cut at the shore)
+   if(pts.length<2)continue;
+   glRibbon(geo,pts,half+(big?1.4:1.0),0.10,verge);glRibbon(geo,pts,half,0.18,big?asph:dust);if(big)glRibbon(geo,pts,0.18,0.26,[236,236,226])}
+  for(const r of WD.rivers){const pts=densify(r.p,3.5);glRibbon(geo,pts,r.w*0.5+1.2,0.08,bank);glRibbon(geo,pts,r.w*0.5,0.16,water)}return}
+ const ok=p=>WD.valleyDist(p[0],p[1])<=WD.ROAD_LIMIT,S=3,L=glParams().nh+60;
+ for(const kind of['main','c1','c2']){const fn=a=>{const p=kind==='main'?[a,WD.roadCurveY(0,a)]:[WD.crossRoadX(kind==='c1'?0:1,a),a];return ok(p)?p:null};
+  for(const pts of glRuns(fn,-L,L,S)){glRibbon(geo,pts,WD.ROAD_HALF+1.6,0.10,verge);glRibbon(geo,pts,WD.ROAD_HALF,0.18,dust);glRibbon(geo,pts,0.45,0.26,[150,126,92])}}
+ for(const pts of glRuns(a=>[a,WD.riverY(a)],-L,L,S)){glRibbon(geo,pts,WD.RIVER_HALF+0.4,0.08,bank);glRibbon(geo,pts,WD.RIVER_HALF+1.5,0.12,water,(x,y)=>WD.riverLevel(x))}   // flat water at the true level: the mesh covers whatever is above it
+ for(let i=0;i<WD.PONDS;i++){const p=WD.pond(i),lv=WD.pondLevel(i)+0.12,c=[p.x,p.y,lv],R=p.r+2;for(let k=0;k<28;k++){const a0=k/28*Math.PI*2,a1=(k+1)/28*Math.PI*2;geo.tri(c,[p.x+Math.cos(a0)*R,p.y+Math.sin(a0)*R,lv],[p.x+Math.cos(a1)*R,p.y+Math.sin(a1)*R,lv],water)}}}
+// hedges between field parcels (rural world): low green walls
+function glHedges(geo){if(WD.real)return;const PX=WD.PARCEL_X,PY=WD.PARCEL_Y,nh=glParams().nh,col=[56,92,48];
+ for(let i=Math.floor(-nh/PX);i<=Math.ceil(nh/PX);i++)for(let j=Math.floor(-nh/PY);j<=Math.ceil(nh/PY);j++){const x=i*PX,y=j*PY;
+  for(const e of[[x,y,x+PX,y],[x,y,x,y+PY]]){const ax=e[0],ay=e[1],bx=e[2],by=e[3];if(!hedgeOk(ax,ay,bx,by))continue;
+   for(let t=0;t<4;t++){const x0=ax+(bx-ax)*t/4,y0=ay+(by-ay)*t/4,x1=ax+(bx-ax)*(t+1)/4,y1=ay+(by-ay)*(t+1)/4,l=Math.hypot(x1-x0,y1-y0),nx=-(y1-y0)/l*0.7,ny=(x1-x0)/l*0.7,
+     pt=(px,py,up)=>[px,py,glMeshH(px,py)+(up?1.1:-0.15)];
+     const B=[pt(x0+nx,y0+ny,0),pt(x1+nx,y1+ny,0),pt(x1-nx,y1-ny,0),pt(x0-nx,y0-ny,0)],T=[pt(x0+nx,y0+ny,1),pt(x1+nx,y1+ny,1),pt(x1-nx,y1-ny,1),pt(x0-nx,y0-ny,1)];geo.box([...B,...T],col)}}}}
+
+// ---- Standing objects: houses, trees, flowers, reeds, bridges are static meshes built once per world; vehicles are rebuilt every frame (few of them). ----
+const GWALL=[[196,176,140],[170,130,96],[208,200,184],[150,120,90]],GROOF=[[132,62,48],[96,70,56],[120,84,58],[74,78,70]],GFC=[[226,86,116],[244,214,86],[246,246,250],[160,112,214],[240,140,60]];
+const gsc=(c,k)=>[c[0]*k,c[1]*k,c[2]*k];
+// ---- Building types (tools/classify_city.py): 0 house 1 row/tube house 2 shophouse 3 large hall 4 outbuilding 5 public building 6 stilt house; -1 = no type (rule-based villages) ----
+const GPUB={civic:[[218,210,190],[150,80,60]],museum:[[214,196,160],[140,76,56]],school:[[226,214,150],[150,70,52]],court:[[212,208,196],[110,90,76]],post:[[206,190,150],[150,70,52]],hotel:[[220,200,170],[130,80,60]]};
+const GROW=[[222,210,186],[206,176,150],[196,206,196],[226,196,160],[210,214,222]];   // tube-house facades: cream, salmon, pale green, ochre, pale blue
+function glHouse(geo,h){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,ty=h.ty===undefined?-1:h.ty;
+ let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
+ const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],wall=GWALL[Math.floor(h.wall*4)%4],roof=GROOF[Math.floor(h.roof*4)%4];
+ const prism=(w0,wh,rh,wc,rc,ridgeAlongU)=>{const A=P(-hw,-hd,w0),B=P(hw,-hd,w0),C=P(hw,hd,w0),D=P(-hw,hd,w0),A2=P(-hw,-hd,wh),B2=P(hw,-hd,wh),C2=P(hw,hd,wh),D2=P(-hw,hd,wh);
+  geo.quad(A,B,B2,A2,wc);geo.quad(B,C,C2,B2,gsc(wc,0.85));geo.quad(C,D,D2,C2,wc);geo.quad(D,A,A2,D2,gsc(wc,0.9));
+  if(rh<=0.05){geo.quad(A2,B2,C2,D2,rc);return}
+  if(ridgeAlongU){const R1=P(-hw,0,wh+rh),R2=P(hw,0,wh+rh);geo.quad(A2,B2,R2,R1,rc);geo.quad(D2,C2,R2,R1,gsc(rc,0.8));geo.tri(A2,D2,R1,wc);geo.tri(B2,C2,R2,gsc(wc,0.85))}
+  else{const R1=P(0,-hd,wh+rh),R2=P(0,hd,wh+rh);geo.quad(B2,C2,R2,R1,rc);geo.quad(A2,D2,R2,R1,gsc(rc,0.8));geo.tri(A2,B2,R1,wc);geo.tri(D2,C2,R2,gsc(wc,0.85))}};
+ const door=(u0,u1,hh,col)=>{const dd=-hd-0.05;geo.quad(P(u0,dd,0),P(u1,dd,0),P(u1,dd,hh),P(u0,dd,hh),col)};
+ const windows=(rows,wh,col)=>{const n=Math.max(1,Math.floor(h.w/3.2)),dd=-hd-0.05;for(let r=0;r<rows;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.1+r*3.0;geo.quad(P(u-0.55,dd,z0),P(u+0.55,dd,z0),P(u+0.55,dd,z0+1.1),P(u-0.55,dd,z0+1.1),col)}};
+ // ridge runs along the long side
+ const alongU=h.w>=h.d;
+ if(ty===5){const pub=GPUB[h.lmk]||GPUB.civic,fl=Math.max(1,h.lv||2),wh=fl*3.4;prism(-1.5,wh,fl>=3?0.6:1.6,pub[0],pub[1],alongU);
+  const gl=[96,126,150];const n=Math.max(2,Math.floor(h.w/3));for(let r=0;r<fl;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.0+r*3.4,dd=-hd-0.05;geo.quad(P(u-0.7,dd,z0),P(u+0.7,dd,z0),P(u+0.7,dd,z0+1.5),P(u-0.7,dd,z0+1.5),gl)}
+  geo.quad(P(-1.4,-hd-0.05,0),P(1.4,-hd-0.05,0),P(1.4,-hd-0.05,2.6),P(-1.4,-hd-0.05,2.6),[70,50,40]);return}
+ if(ty===6){   // stilt house: raised floor on posts, steep roof with a gable end, open or boarded space below
+  const sh=1.7,wh=2.5,rh=2.3,post=[96,70,48];for(const u of[-hw+0.4,0,hw-0.4])for(const v of[-hd+0.4,hd-0.4]){const q=0.16;geo.box([P(u-q,v-q,-1.5),P(u+q,v-q,-1.5),P(u+q,v+q,-1.5),P(u-q,v+q,-1.5),P(u-q,v-q,sh),P(u+q,v-q,sh),P(u+q,v+q,sh),P(u-q,v+q,sh)],post)}
+  geo.quad(P(-hw,-hd,sh),P(hw,-hd,sh),P(hw,hd,sh),P(-hw,hd,sh),[120,92,62]);
+  const A=P(-hw,-hd,sh),B=P(hw,-hd,sh),C=P(hw,hd,sh),D=P(-hw,hd,sh),A2=P(-hw,-hd,sh+wh),B2=P(hw,-hd,sh+wh),C2=P(hw,hd,sh+wh),D2=P(-hw,hd,sh+wh),R1=P(-hw*1.08,0,sh+wh+rh),R2=P(hw*1.08,0,sh+wh+rh);
+  const wl=[150,112,76];geo.quad(A,B,B2,A2,wl);geo.quad(B,C,C2,B2,gsc(wl,0.85));geo.quad(C,D,D2,C2,wl);geo.quad(D,A,A2,D2,gsc(wl,0.9));
+  const rc=[104,92,80];geo.quad(P(-hw*1.1,-hd*1.25,sh+wh-0.2),P(hw*1.1,-hd*1.25,sh+wh-0.2),R2,R1,rc);geo.quad(P(-hw*1.1,hd*1.25,sh+wh-0.2),P(hw*1.1,hd*1.25,sh+wh-0.2),R2,R1,gsc(rc,0.8));
+  geo.tri(P(-hw*1.1,-hd*1.25,sh+wh-0.2),P(-hw*1.1,hd*1.25,sh+wh-0.2),R1,wl);geo.tri(P(hw*1.1,-hd*1.25,sh+wh-0.2),P(hw*1.1,hd*1.25,sh+wh-0.2),R2,wl);
+  geo.quad(P(hw*0.6,-hd-0.04,sh),P(hw*0.6+1.0,-hd-0.04,sh),P(hw*0.6+1.0,-hd-0.9,-0.1),P(hw*0.6,-hd-0.9,-0.1),[110,84,58]);return}   // the stair
+ if(ty===1){   // row (tube) house: 2-4 storeys, flat or very low roof, a coloured facade to the street and a balcony band
+  const fl=h.lv>1?h.lv:(2+Math.floor(h.wall*3)),wh=fl*3.1,col=GROW[Math.floor(h.wall*5)%5];prism(-1.5,wh,0.7,col,[132,88,64],alongU);
+  windows(fl,wh,[88,112,134]);door(-0.8,0.8,2.3,[90,62,44]);geo.quad(P(-hw,-hd-0.35,3.0),P(hw,-hd-0.35,3.0),P(hw,-hd-0.35,3.15),P(-hw,-hd-0.35,3.15),[190,186,178]);return}
+ if(ty===2){   // shophouse on the main street: 2-3 storeys, an awning over a wide shop opening
+  const fl=h.lv>1?h.lv:(2+Math.floor(h.wall*2)),wh=fl*3.2,col=GROW[Math.floor(h.wall*5+1)%5];prism(-1.5,wh,fl>=3?0.6:1.4,col,roof,alongU);windows(fl-1,wh,[88,112,134]);
+  geo.quad(P(-hw*0.8,-hd-0.05,0),P(hw*0.8,-hd-0.05,0),P(hw*0.8,-hd-0.05,2.6),P(-hw*0.8,-hd-0.05,2.6),[60,76,90]);geo.quad(P(-hw*0.85,-hd-0.05,2.7),P(hw*0.85,-hd-0.05,2.7),P(hw*0.85,-hd-1.2,2.4),P(-hw*0.85,-hd-1.2,2.4),[180,70,56]);return}
+ if(ty===3){const wh=Math.min(8,3.5+h.w*h.d/900),col=[196,198,196];prism(-1.5,wh,1.6,col,[104,112,120],alongU);return}   // large hall / warehouse: pale walls, low grey roof
+ if(ty===4){prism(-1.0,2.5,0.9,[188,168,134],[110,96,84],alongU);return}   // shed
+ // rule-based villages and untyped buildings keep the earlier look
+ const wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);prism(-1.5,wh,rh,wall,roof,true);if(h.kind===0)door(-hw*0.25,hw*0.05,2.1,[70,48,34])}
+// ---- Hand placed buildings of the SITES (stadium stands + hall, government towers, solar-roof halls, school blocks, gymnasium); read from the reference screenshots ----
+function glSiteBuilding(geo,b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,k=b.kind;
+ let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
+ const P=(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w];
+ const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
+  geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.82));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.88));geo.quad(A2,B2,C2,D2,roof||gsc(col,1.08))};
+ const windows=(rows,col,u0,u1,v,hh)=>{const n=Math.max(2,Math.floor((u1-u0)/3.2));for(let r=0;r<rows;r++)for(let i=0;i<n;i++){const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*hh;geo.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+hh*0.5),P(u-0.7,v,w0+hh*0.5),col)}};
+ if(k==='tower'){const fl=Math.max(3,b.lv),H=fl*3.4,glass=[86,112,138],wall=[198,200,204];   // a government block: pale concrete frame with bands of glass
+  box(-hw,hw,-hd,hd,-1.5,H,wall,[120,124,130]);windows(fl-1,glass,-hw+1,hw-1,-hd-0.05,3.4);windows(fl-1,glass,-hw+1,hw-1,hd+0.05,3.4);
+  if(fl>=9)box(-hw*0.5,hw*0.5,-hd*0.5,hd*0.5,H,H+4,[150,154,160]);return}
+ if(k==='hall'){   // low long hall; if it is 'solar' (wide and long) the roof is dark blue panels
+  const solar=b.w>=60;box(-hw,hw,-hd,hd,-1.5,6.5,[196,198,196],solar?[40,64,104]:[110,118,126]);
+  if(solar)for(let i=0;i<8;i++){const u=-hw+(i+0.5)*b.w/8;geo.quad(P(u-b.w/20,-hd+0.4,6.6),P(u+b.w/20,-hd+0.4,6.6),P(u+b.w/20,hd-0.4,6.6),P(u-b.w/20,hd-0.4,6.6),[52,80,128])}return}
+ if(k==='stand'){const steps=6;for(let i=0;i<steps;i++)box(-hw,hw,-hd+i*hd*2/steps/1.6,hd,-1.0,0.7+i*0.9,i%2?[150,148,142]:[168,164,156]);box(-hw,hw,hd-1.2,hd,0.7,5.2,[132,128,124],[120,66,56]);return}   // tiered concrete seats with a back wall
+ if(k==='gym'){box(-hw,hw,-hd,hd,-1.5,11,[226,228,230],[236,238,240]);box(-hw-0.6,hw+0.6,-hd-0.6,hd+0.6,10.5,11.2,[190,194,198]);return}   // white flat-roofed gymnasium
+ if(k==='school'){const fl=Math.max(3,b.lv),H=fl*3.5;box(-hw,hw,-hd,hd,-1.5,H,[88,92,98],[70,74,80]);windows(fl,[170,190,205],-hw+1,hw-1,-hd-0.05,3.5);box(-hw,hw,-hd,hd,H,H+1.2,[168,70,58]);return}   // dark main teaching block with a red roof rim
+ // classroom wing / old house: pitched red roof
+ const wh=Math.max(3,b.lv)*3.0,rh=2.6,A=P(-hw,-hd,-1.5),B=P(hw,-hd,-1.5),C=P(hw,hd,-1.5),D=P(-hw,hd,-1.5),A2=P(-hw,-hd,wh),B2=P(hw,-hd,wh),C2=P(hw,hd,wh),D2=P(-hw,hd,wh),R1=P(-hw,0,wh+rh),R2=P(hw,0,wh+rh),wc=[214,196,160];
+ geo.quad(A,B,B2,A2,wc);geo.quad(B,C,C2,B2,gsc(wc,0.85));geo.quad(C,D,D2,C2,wc);geo.quad(D,A,A2,D2,gsc(wc,0.9));geo.quad(A2,B2,R2,R1,[160,58,48]);geo.quad(D2,C2,R2,R1,[132,48,40]);geo.tri(A2,D2,R1,wc);geo.tri(B2,C2,R2,gsc(wc,0.85))}
+function glTree(geo,o){const {x,y,s,v,conifer,willow}=o,z=glMeshH(x,y),leaf=conifer?[38+v*14,88+v*20,52]:(willow?[112+v*30,140+v*20,72]:[70+v*40,118+v*30,48]),tr=[90,62,40],w=0.22;
+ geo.box([[x-w,y-w,z-0.3],[x+w,y-w,z-0.3],[x+w,y+w,z-0.3],[x-w,y+w,z-0.3],[x-w,y-w,z+s*0.32],[x+w,y-w,z+s*0.32],[x+w,y+w,z+s*0.32],[x-w,y+w,z+s*0.32]],tr);
+ const cone=(zb,r,zt,col)=>{const a=[x+r,y,zb],b=[x,y+r,zb],c=[x-r,y,zb],d=[x,y-r,zb],t=[x,y,zt];geo.tri(a,b,t,col);geo.tri(b,c,t,gsc(col,0.85));geo.tri(c,d,t,col);geo.tri(d,a,t,gsc(col,0.85))};
+ if(conifer){for(let k=0;k<3;k++)cone(z+s*(0.22+k*0.24),s*(0.30-k*0.07),z+s*(0.22+k*0.24)+s*0.38,gsc(leaf,0.8+k*0.1))}
+ else{const r=s*0.34,zc=z+s*0.62,t=[x,y,zc+r*0.95],bt=[x,y,zc-r*0.8],m=[[x+r,y,zc],[x,y+r,zc],[x-r,y,zc],[x,y-r,zc]];for(let k=0;k<4;k++){geo.tri(t,m[k],m[(k+1)%4],gsc(leaf,k%2?1.05:0.9));geo.tri(bt,m[k],m[(k+1)%4],gsc(leaf,k%2?0.8:0.7))}}}
+function glFlower(geo,o){const z=glMeshH(o.x,o.y)+0.16,r=0.16,col=GFC[Math.floor(o.c*3)%3];geo.quad([o.x-r,o.y,z],[o.x,o.y-r,z],[o.x+r,o.y,z],[o.x,o.y+r,z],col)}
+function glReed(geo,o){const z=glMeshH(o.x,o.y),w=0.05,c=[120,134,70];geo.box([[o.x-w,o.y-w,z],[o.x+w,o.y-w,z],[o.x+w,o.y+w,z],[o.x-w,o.y+w,z],[o.x-w,o.y-w,z+1.5],[o.x+w,o.y-w,z+1.5],[o.x+w,o.y+w,z+1.5],[o.x-w,o.y+w,z+1.5]],c)}
+function glBridge(geo,b){const x=b.x,y=b.y,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5,deck=Math.max(glMeshH(x,y-hl),glMeshH(x,y+hl))+0.35;
+ geo.quad([x-hw,y-hl,deck],[x+hw,y-hl,deck],[x+hw,y+hl,deck],[x-hw,y+hl,deck],[130,102,70]);geo.quad([x-hw,y-hl,deck-0.4],[x+hw,y-hl,deck-0.4],[x+hw,y+hl,deck-0.4],[x-hw,y+hl,deck-0.4],[96,70,48]);
+ for(const sd of[-1,1]){const xx=x+sd*hw;geo.quad([xx,y-hl,deck],[xx,y+hl,deck],[xx,y+hl,deck+0.9],[xx,y-hl,deck+0.9],[96,70,48])}}
+function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
+ for(let bx=Math.floor(-nh/BS);bx<=Math.floor(nh/BS);bx++)for(let by=Math.floor(-nh/BS);by<=Math.floor(nh/BS);by++){const blk=objBlock(bx,by,BS);
+  for(const o of blk.trees)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glTree(geo,o);for(const o of blk.flowers)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glFlower(geo,o);for(const o of blk.reeds)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glReed(geo,o)}
+ if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h)}
+  for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
+ else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
+ glHedges(geo);GLV.objs=glUpload(geo,false)}
+// ---- vehicles (dynamic): rigid boxes that follow the mesh ----
+const GVC=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];
+function glVehicle(geo,v){const k=v.kind,L=[4.2,7.5,3.8,3.6,1.8][k],Wd=[1.8,2.4,2.0,1.6,0.6][k],Ht=[1.5,3.0,2.4,1.2,1.1][k],c=Math.cos(v.heading),s=Math.sin(v.heading),col=GVC[k],gz=glMeshH(v.x,v.y);
+ const P=(u,w,h)=>{const x=v.x+u*c-w*s,y=v.y+u*s+w*c;return[x,y,gz+(glMeshH(x,y)-gz)*0.35+h]};
+ const body=(u0,u1,h0,h1,colr)=>geo.box([P(u0,-Wd/2,h0),P(u1,-Wd/2,h0),P(u1,Wd/2,h0),P(u0,Wd/2,h0),P(u0,-Wd/2,h1),P(u1,-Wd/2,h1),P(u1,Wd/2,h1),P(u0,Wd/2,h1)],colr),glass=[150,190,210];
+ if(k===0){body(-L/2,L/2,0.35,Ht*0.62,col);body(-L*0.22,L*0.22,Ht*0.62,Ht,glass)}else if(k===1){body(-L/2,-L*0.12,0.5,Ht,[210,206,196]);body(-L*0.12,L/2,0.4,Ht*0.78,col);body(L*0.28,L/2,Ht*0.78,Ht*0.92,glass)}
+ else if(k===2){body(-L/2,L*0.2,0.5,Ht*0.55,col);body(-L*0.1,L*0.2,Ht*0.55,Ht,glass)}else if(k===3){body(-L/2,L/2,0.4,Ht,col);body(-L/2,L/2,Ht,Ht+0.45,[198,170,92])}else body(-L/2,L/2,0.3,Ht,col);
+ for(const side of[-1,1])for(const u of[-L*0.3,L*0.3]){const r=k===2?0.7:0.38,w=0.12,y0=side*(Wd/2+0.02);geo.box([P(u-r,y0-w,0),P(u+r,y0-w,0),P(u+r,y0+w,0),P(u-r,y0+w,0),P(u-r,y0-w,2*r),P(u+r,y0-w,2*r),P(u+r,y0+w,2*r),P(u-r,y0+w,2*r)],[30,30,32])}}
+
+// ---- Per-frame: sky, terrain textured by the position-based colour atlas, static meshes, vehicles. One depth test decides every pixel. ----
+// The ground colour atlas: one texel per 9 m lattice cell over the near area, drawn from the same latColour() as before, so colours stay stable.
+function glBuildAtlas(){if(glBig()){GLV.atlas=null;return}const gl=GLV.gl,P=glParams(),nh=P.nh,N=Math.round(2*nh/9),data=new Uint8Array(N*N*4);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){const c=latColour(Math.floor(-nh/9)+i,Math.floor(-nh/9)+j),k=(j*N+i)*4;data[k]=c[0];data[k+1]=c[1];data[k+2]=c[2];data[k+3]=255}
+ // Road cells take the colour of their non-road neighbours: the road itself is a real strip drawn on top, so square road-coloured cells would only make stair-stepped edges.
+ {const x0=Math.floor(-nh/9),zr=new Uint8Array(N*N);for(let j=0;j<N;j++)for(let i=0;i<N;i++){const cx=(x0+i+0.5)*9,cy=(x0+j+0.5)*9;zr[j*N+i]=WD.zoneAt(cx,cy)===1?1:0}
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){if(!zr[j*N+i])continue;let r=0,g=0,b=0,c=0;for(let R=1;R<=3&&!c;R++)for(let dj=-R;dj<=R;dj++)for(let di=-R;di<=R;di++){const ii=i+di,jj=j+dj;if(ii<0||jj<0||ii>=N||jj>=N||zr[jj*N+ii])continue;const k=(jj*N+ii)*4;r+=data[k];g+=data[k+1];b+=data[k+2];c++}
+   if(c){const k=(j*N+i)*4;data[k]=r/c;data[k+1]=g/c;data[k+2]=b/c}}}
+ if(GLV.tex)gl.deleteTexture(GLV.tex);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,N,N,0,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(gl.TEXTURE_2D);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ if(GLV.anisoExt)gl.texParameterf(gl.TEXTURE_2D,GLV.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,GLV.aniso);GLV.tex=t;GLV.atlas={x0:Math.floor(-nh/9)*9,y0:Math.floor(-nh/9)*9,N}}
+function glBuildWorld(){if(!GLV)return;glClearTiles();for(const m of['near','far','objs','lin'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
+ glBuildTerrain();if(glBig()){glBuildFar();return}glBuildAtlas();const lg=new Geo(60000);glLinear(lg);GLV.lin=glUpload(lg,false);glBuildObjects()}
+function glRender(d,now,W0,H0){if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;gl.viewport(0,0,W,H);gl.clearColor(0.56,0.72,0.84,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
+ const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
+ gl.useProgram(GLV.main.p);const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),f=0.9;   // same camera as the 2D renderer
+ gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);gl.uniform4f(U.uRot,cs,sn,CT,ST);
+ // screen y = H*CYF - q1/q2*f*H  ->  clip y = (-2*f*q1 ... ) expressed with uProj: x: 2*f*H/W ; clip.y = -2*f*q1/ (1) + (1-2*CYF)*q2
+ const aspectX=2*f*H/W,Yoff=1-2*CYF,nr=0.3,fr=14000;   // clip.x = aspectX*rx ; clip.y = 1.8*q1 + Yoff*q2 (see the vertex shader)
+ gl.uniform4f(U.uProj,aspectX,Yoff,(fr+nr)/(fr-nr),-2*fr*nr/(fr-nr));gl.uniform3f(U.uSky,143/255,183/255,214/255);gl.uniform1i(U.uRetro,RETRO?1:0);
+ const a=GLV.atlas;if(a){gl.uniform4f(U.uBox,a.x0,a.y0,1/(a.N*9),1/(a.N*9));gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,GLV.tex);gl.uniform1i(U.uTex,0)}
+ if(glBig()){gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(TILE_FAR);gl.polygonOffset(1,1);for(const T of TILES.values())glDraw(T.ground);
+  gl.polygonOffset(-1,-1);for(const T of TILES.values())glDraw(T.lin);gl.disable(gl.POLYGON_OFFSET_FILL);gl.uniform1i(U.uMode,2);for(const T of TILES.values())glDraw(T.objs)}
+ else{gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(GLV.far);
+ gl.uniform1i(U.uMode,0);gl.polygonOffset(1,1);glDraw(GLV.near);
+ gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
+ gl.uniform1i(U.uMode,2);glDraw(GLV.objs)}
+ const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
+ return true}
+
+// ---- Tiled world for big real maps (more than ~1.6 km across). The map is cut into 400 m tiles. A tile is built the first time the drone is within ~1.3 km,
+// kept while within ~1.9 km, then freed. Each tile has its own ground mesh (9 m cells, with a 1-cell skirt), roads, buildings and trees. Far away, one coarse mesh (40 m cells) covers everything. ----
+const TILES=new Map();let TILE_FAR=null,tileQueue=[],tileLast='';
+function tileKey(i,j){return i+','+j}
+function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo=new Geo(n*n*6+n*24);
+ const H=(a,b)=>glMeshH(x0+a*c,y0+b*c);
+ for(let b=0;b<n;b++)for(let a=0;a<n;a++){const X=x0+a*c,Y=y0+b*c,col=gcol(X+c/2,Y+c/2),p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,col);geo.tri(p,r,t,col)}
+ const sk=(ax,ay,az,bx,by,bz,col)=>geo.quad([ax,ay,az],[bx,by,bz],[bx,by,bz-14],[ax,ay,az-14],col);   // skirt: hides hairlines between neighbouring tiles
+ for(let k=0;k<n;k++){const X=x0+k*c;sk(X,y0,H(k,0),X+c,y0,H(k+1,0),gcol(X+c/2,y0+c/2));sk(X,y0+TILE,H(k,n),X+c,y0+TILE,H(k+1,n),gcol(X+c/2,y0+TILE-c/2));
+  const Y=y0+k*c;sk(x0,Y,H(0,k),x0,Y+c,H(0,k+1),gcol(x0+c/2,Y+c/2));sk(x0+TILE,Y,H(n,k),x0+TILE,Y+c,H(n,k+1),gcol(x0+TILE-c/2,Y+c/2))}
+ const T={i,j,ground:glUpload(geo,false)};
+ // linear features and objects that fall inside this tile
+ const lin=new Geo(8000),inT=(x,y)=>x>=x0&&x<x0+TILE&&y>=y0&&y<y0+TILE;
+ const dust=[176,150,108],verge=[112,138,74],asph=[128,126,120],water=[62,118,160],bank=[122,112,84];
+ for(const r of WD.roads){let near=false;for(const q of r.p)if(q[0]>x0-40&&q[0]<x0+TILE+40&&q[1]>y0-40&&q[1]<y0+TILE+40){near=true;break}if(!near)continue;
+  const pts=densify(r.p,3.5).filter(q=>inT(q[0],q[1])&&!WD.lakeAt(q[0],q[1]));if(pts.length<2)continue;const big=r.w>=7,half=Math.max(r.park?0.8:1.6,r.w*0.5);
+  glRibbon(lin,pts,half+(big?1.4:(r.park?0.4:1.0)),0.10,verge);glRibbon(lin,pts,half,0.18,big?asph:dust);if(big)glRibbon(lin,pts,0.18,0.26,[236,236,226])}
+ for(const r of WD.rivers){const pts=densify(r.p,3.5).filter(q=>inT(q[0],q[1]));if(pts.length<2)continue;glRibbon(lin,pts,r.w*0.5+1.2,0.08,bank);glRibbon(lin,pts,r.w*0.5,0.16,water)}
+ T.lin=glUpload(lin,false);
+ const ob=new Geo(20000),BS=64;
+ for(let bx=Math.floor(x0/BS);bx<Math.ceil((x0+TILE)/BS);bx++)for(let by=Math.floor(y0/BS);by<Math.ceil((y0+TILE)/BS);by++){const blk=objBlock(bx,by,BS);
+  for(const o of blk.trees)if(inT(o.x,o.y))glTree(ob,o);for(const o of blk.flowers)if(inT(o.x,o.y))glFlower(ob,o);for(const o of blk.reeds)if(inT(o.x,o.y))glReed(ob,o)}
+ for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k))}
+ for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
+ T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs)}
+// one tile per frame at most, nearest first, so the frame never stalls for long
+function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=4,wanted=[];
+ for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>1300)continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}
+ wanted.sort((a,b)=>a[0]-b[0]);for(const [dd,i,j] of wanted)if(!TILES.has(tileKey(i,j))){glBuildTile(i,j);break}
+ for(const [k,T] of TILES){const dd=Math.hypot((T.i+0.5)*TILE-d[0],(T.j+0.5)*TILE-d[1]);if(dd>1900){glFreeTile(T);TILES.delete(k)}}}
+function glBuildFar(){if(TILE_FAR){glFree(TILE_FAR);TILE_FAR=null}const F=WD.half+300,fc=40,n=Math.round(2*F/fc),g=new Geo(n*n*6),hh=new Map(),fh=(i,j)=>{const k=i*10007+j;let v=hh.get(k);if(v===undefined){v=terrainH(-F+i*fc,-F+j*fc);hh.set(k,v)}return v};
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){const x0=-F+i*fc,y0=-F+j*fc,col=gcol(x0+fc/2,y0+fc/2),a=[x0,y0,fh(i,j)-2],b=[x0+fc,y0,fh(i+1,j)-2],d=[x0+fc,y0+fc,fh(i+1,j+1)-2],e=[x0,y0+fc,fh(i,j+1)-2];g.tri(a,b,d,col);g.tri(a,d,e,col)}   // 2 m lower than the tiles so the tiles always win
+ TILE_FAR=glUpload(g,false)}
+function glClearTiles(){for(const T of TILES.values())glFreeTile(T);TILES.clear();tileLast='';if(TILE_FAR){glFree(TILE_FAR);TILE_FAR=null}}
+
+// ---- Target practice: what the page DRAWS. The board decides everything (targets, tags, lock, lives); the page only shows it and reports its camera. ----
+// Layout of the board's "x" field (see Practice.h pack()):  {l lives, r reload s, li lock index, lt lock time 0..3, lk locked, ev/es last event + counter, tg tags,
+//   T:[[state,hits,x,y,z,vx,vy,vz,yaw,burstTimer] x3], M:[[i,x,y,z,vx,vy,vz]...], P:[[i,x,y,z,stopped]...]}
+const PRX={BOX_AZ:0.19,BOX_EL:0.14,BOX_UP:0.07,LOCK_T:3,T_HITS:4,TRAIL:30};   // the lock box is a window of ANGLES around where the drone's nose points (same numbers as Practice.h)
+let PX=null,pxAt=0,pxSeq=-1,pxFlash=0,pxMsg='',pxMsgAt=0;const pxTrail=[[],[],[]],pxPrev=[null,null,null],pxBurstAt=[0,0,0],pxTagAt=[0,0,0];
+function pxIngest(m){if(!m.x)return;PX=m.x;pxAt=performance.now();
+ for(let i=0;i<3;i++){const t=PX.T[i];if(!t)continue;const st=t[0];if(st===1||st===0){const tr=pxTrail[i],p=[t[2],t[3],t[4],pxAt];if(!tr.length||pxAt-tr[tr.length-1][3]>100){tr.push(p);if(tr.length>PRX.TRAIL)tr.shift()}}else pxTrail[i].length=0;
+  if(PX.T[i][1]!==(pxPrev[i]===null?0:pxPrev[i])){if(PX.T[i][1]>0&&PX.T[i][0]!==2)pxTagAt[i]=pxAt;pxPrev[i]=PX.T[i][1]}
+  if(st===2&&pxBurstAt[i]===0)pxBurstAt[i]=pxAt;if(st!==2)pxBurstAt[i]=0}
+ if(PX.es!==pxSeq){pxSeq=PX.es;if(PX.ev===4){pxFlash=pxAt}else if(PX.ev===2){pxMsg='TRÚNG';pxMsgAt=pxAt}else if(PX.ev===3){pxMsg='HẾT LƯỢT';pxMsgAt=pxAt}else if(PX.ev===5){pxMsg='ĐÃ KHÓA';pxMsgAt=pxAt}}}
+// extrapolate a board position by its velocity since the packet arrived (packets come ~20 per second)
+const pxPos=(a,i0)=>{const e=Math.min(0.12,(performance.now()-pxAt)/1000);return[a[i0]+a[i0+3]*e,a[i0+1]+a[i0+4]*e,a[i0+2]+a[i0+5]*e]};
+// ---- target model: a flat saucer-like drone, clearly different from the player's: magenta body, a ring of white lights, no arms ----
+function pxDrawTarget(t,i,now,W,H,hz){const st=t[0];if(st===3)return;const pos=[t[2]+t[5]*Math.min(0.12,(performance.now()-pxAt)/1000),t[3]+t[6]*Math.min(0.12,(performance.now()-pxAt)/1000),t[4]+t[7]*Math.min(0.12,(performance.now()-pxAt)/1000)];
+ const c=project(pos,cam,W,H);if(!c)return;const sc=0.9*H/c[2],R=Math.max(9*RS,2.3*sc);   // drawn about 1.6x larger than its hit sphere and never smaller than ~9 px, so it can still be found at 250 m
+ if(st===2){   // fake burst: expanding rings and sparks, no debris, nothing is harmed
+  const a=Math.min(1,(performance.now()-pxBurstAt[i])/1600);for(let k=0;k<3;k++){const r=R*(0.8+a*(3+k*1.8)),al=(1-a)*0.7;g.strokeStyle=`rgba(255,${180-k*50},${60+k*40},${al})`;g.lineWidth=(3-k)*RS;g.beginPath();g.arc(c[0],c[1],r,0,7);g.stroke()}
+  for(let k=0;k<14;k++){const an=k/14*6.283+a,rr=R*(1+a*5.2);g.fillStyle=`rgba(255,${200-k*6},90,${(1-a)*0.9})`;g.beginPath();g.arc(c[0]+Math.cos(an)*rr,c[1]+Math.sin(an)*rr*0.8,Math.max(1.5,R*0.12*(1-a)),0,7);g.fill()}return}
+ const tagA=Math.max(0,1-(performance.now()-pxTagAt[i])/350),body=st===1?[196,60,170]:[150,60,200];
+ // body: a lens (two stacked ellipses), a glowing core, and 6 white lights around the rim; a dome on top
+ g.fillStyle=`rgb(${Math.min(255,body[0]+tagA*90)|0},${Math.min(255,body[1]+tagA*160)|0},${Math.min(255,body[2]+tagA*50)|0})`;g.beginPath();g.ellipse(c[0],c[1]+R*0.12,R*1.15,R*0.42,0,0,7);g.fill();
+ g.fillStyle='rgb(60,28,86)';g.beginPath();g.ellipse(c[0],c[1]+R*0.28,R*1.05,R*0.26,0,0,Math.PI);g.fill();
+ g.fillStyle='rgba(200,220,255,0.85)';g.beginPath();g.ellipse(c[0],c[1]-R*0.12,R*0.5,R*0.3,0,Math.PI,0);g.fill();
+ const pulse=0.5+0.5*Math.sin(now*0.01+i);for(let k=0;k<6;k++){const an=k/6*6.283+now*0.003,lx=c[0]+Math.cos(an)*R*1.05,ly=c[1]+R*0.1+Math.sin(an)*R*0.38;g.fillStyle=`rgba(255,255,255,${0.5+0.5*pulse})`;g.beginPath();g.arc(lx,ly,Math.max(1.2,R*0.07),0,7);g.fill()}
+ // hit counter: four pips above the target
+ for(let k=0;k<PRX.T_HITS;k++){g.fillStyle=k<t[1]?'#ff5f7e':'rgba(255,255,255,0.35)';g.beginPath();g.arc(c[0]+(k-1.5)*R*0.38,c[1]-R*0.95,Math.max(1.6,R*0.1),0,7);g.fill()}
+ const sh=(pxLock(i)===1)?'#7CFF8A':(pxLock(i)===2?'#ffd166':null);if(sh){g.strokeStyle=sh;g.lineWidth=2*RS;g.beginPath();g.rect(c[0]-R*1.4,c[1]-R*0.9,R*2.8,R*1.8);g.stroke()}}
+const pxLock=i=>PX&&PX.li===i?(PX.lk?1:2):0;
+// ---- foam puffs: soft translucent spheres ----
+function pxDrawPuffs(now,W,H){if(!PX)return;for(const p of PX.P){const c=project([p[1],p[2],p[3]],cam,W,H);if(!c)continue;const r=Math.max(2,1.1*0.9*H/c[2]),a=p[4]?0.42:0.55;const gr=g.createRadialGradient(c[0]-r*0.3,c[1]-r*0.3,r*0.1,c[0],c[1],r);gr.addColorStop(0,`rgba(255,245,200,${a+0.2})`);gr.addColorStop(1,`rgba(255,150,70,${a*0.4})`);g.fillStyle=gr;g.beginPath();g.arc(c[0],c[1],r,0,7);g.fill()}}
+// ---- tag rounds: a bright dart with a short tail ----
+function pxDrawRounds(W,H){if(!PX)return;for(const m of PX.M){const e=Math.min(0.12,(performance.now()-pxAt)/1000),p=[m[1]+m[4]*e,m[2]+m[5]*e,m[3]+m[6]*e],c=project(p,cam,W,H);if(!c)continue;const tail=project([p[0]-m[4]*0.12,p[1]-m[5]*0.12,p[2]-m[6]*0.12],cam,W,H);if(tail){g.strokeStyle='rgba(120,220,255,0.7)';g.lineWidth=3*RS;g.beginPath();g.moveTo(tail[0],tail[1]);g.lineTo(c[0],c[1]);g.stroke()}g.fillStyle='#e8fbff';g.beginPath();g.arc(c[0],c[1],Math.max(2,0.25*0.9*H/c[2]),0,7);g.fill()}}
+// ---- screen: lock box [ ], reticle <{+}>, lives, reload ----
+function pxDrawHud(now,W,H,d,ang){if(!PX)return;
+ // The box is fixed to the DRONE: its four corners are points 60 m ahead at nose heading +- BOX_AZ and nose elevation +- BOX_EL (nose elevation = -pitch + BOX_UP), seen through the chase camera.
+ // Range the box is drawn at: the distance of the target that is in the box (or being locked), otherwise 80 m. The chase camera sits behind and above the drone, so a box drawn at one
+ // range and a target at another would disagree a little on screen; drawing the box at the target's own range makes "inside the brackets" mean "inside the lock window".
+ let R0=80;if(PX.li>=0&&PX.T[PX.li]){const t=PX.T[PX.li];R0=Math.max(20,Math.min(400,Math.hypot(t[2]-d[0],t[3]-d[1],t[4]-d[2])))}
+ const cp=(az,el)=>project([d[0]+Math.cos(az)*Math.cos(el)*R0,d[1]+Math.sin(az)*Math.cos(el)*R0,d[2]+Math.sin(el)*R0],cam,W,H),az0=ang[2],el0=-ang[1]+PRX.BOX_UP;
+ const q=[cp(az0-PRX.BOX_AZ,el0+PRX.BOX_EL),cp(az0+PRX.BOX_AZ,el0+PRX.BOX_EL),cp(az0+PRX.BOX_AZ,el0-PRX.BOX_EL),cp(az0-PRX.BOX_AZ,el0-PRX.BOX_EL)],centre=cp(az0,el0);
+ if(q.some(p=>!p)||!centre)return;
+ const locked=PX.lk===1,prog=PX.li>=0&&!locked?Math.min(1,PX.lt/PRX.LOCK_T):(locked?1:0),col=locked?'#7CFF8A':(PX.li>=0?'#ffd166':'rgba(255,255,255,0.85)');
+ const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],ARM=0.28;
+ // brackets [ ]: the left pair runs q0->q3 (top-left to bottom-left), the right pair q1->q2; each has short arms along the top and bottom edges
+ const inRange=PX.li>=0;   // brackets, leader and progress bar only while a target is inside the aim window
+ if(inRange){g.strokeStyle=col;g.lineWidth=2.4*RS;g.lineCap='square';g.beginPath();
+ for(const [t0,t1,u0,u1] of [[q[0],q[3],q[1],q[0]],[q[1],q[2],q[0],q[1]]]){   // side edge t0->t1; arms go along the top edge (from t0 towards u1) and the bottom edge
+  const topArm=lerp(t0,t0===q[0]?q[1]:q[0],ARM),botArm=lerp(t1,t1===q[3]?q[2]:q[3],ARM);g.moveTo(topArm[0],topArm[1]);g.lineTo(t0[0],t0[1]);g.lineTo(t1[0],t1[1]);g.lineTo(botArm[0],botArm[1])}
+ g.stroke()}
+ // leader line from the drone's nose to the centre of the box: this is where an unguided round goes
+ if(inRange){const nz=project([d[0]+Math.cos(az0)*Math.cos(-ang[1])*1.6,d[1]+Math.sin(az0)*Math.cos(-ang[1])*1.6,d[2]+Math.sin(-ang[1])*1.6],cam,W,H);
+  if(nz){g.save();g.setLineDash([5*RS,6*RS]);g.strokeStyle=locked?'rgba(124,255,138,0.7)':'rgba(255,255,255,0.45)';g.lineWidth=1.6*RS;g.beginPath();g.moveTo(nz[0],nz[1]);g.lineTo(centre[0],centre[1]);g.stroke();g.restore();
+   g.fillStyle=g.strokeStyle;g.beginPath();g.arc(nz[0],nz[1],2.6*RS,0,7);g.fill()}}
+ const cx=centre[0],cyy=centre[1],hw=Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1])/2,hh=Math.hypot(q[3][0]-q[0][0],q[3][1]-q[0][1])/2,hs=Math.max(14*RS,0.03*H);
+ // reticle <{+}> follows the target's PAST path: for the 3 s of locking it slides from where the target was 3 s ago up to where it is now, then turns green
+ if(PX.li>=0){const t=PX.T[PX.li],tr=pxTrail[PX.li];if(t&&tr.length){const back=(1-prog)*(PRX.LOCK_T-0.2),idx=Math.max(0,tr.length-1-Math.floor(back/0.1)),pp=locked?pxPos(t,2):[tr[idx][0],tr[idx][1],tr[idx][2]],c=project(pp,cam,W,H);
+   if(c){const s=Math.max(14*RS,0.045*H);g.strokeStyle=locked?'#7CFF8A':'#ffd166';g.lineWidth=2.2*RS;g.lineCap='round';
+    g.beginPath();g.moveTo(c[0]-s*1.35,c[1]);g.lineTo(c[0]-s*0.75,c[1]-s*0.55);g.moveTo(c[0]-s*1.35,c[1]);g.lineTo(c[0]-s*0.75,c[1]+s*0.55);   // <
+    g.moveTo(c[0]+s*1.35,c[1]);g.lineTo(c[0]+s*0.75,c[1]-s*0.55);g.moveTo(c[0]+s*1.35,c[1]);g.lineTo(c[0]+s*0.75,c[1]+s*0.55);                   // >
+    g.moveTo(c[0]-s*0.4,c[1]-s*0.7);g.quadraticCurveTo(c[0]-s*0.85,c[1],c[0]-s*0.4,c[1]+s*0.7);g.moveTo(c[0]+s*0.4,c[1]-s*0.7);g.quadraticCurveTo(c[0]+s*0.85,c[1],c[0]+s*0.4,c[1]+s*0.7);   // { }
+    g.moveTo(c[0]-s*0.28,c[1]);g.lineTo(c[0]+s*0.28,c[1]);g.moveTo(c[0],c[1]-s*0.28);g.lineTo(c[0],c[1]+s*0.28);g.stroke()}}}   // +
+ // lock progress bar under the box
+ if(inRange){const bx0=(q[3][0]+q[2][0])/2-hw,by0=(q[3][1]+q[2][1])/2+8*RS;g.fillStyle='rgba(0,0,0,0.35)';g.fillRect(bx0,by0,2*hw,5*RS);if(prog>0){g.fillStyle=locked?'#7CFF8A':'#ffd166';g.fillRect(bx0,by0,2*hw*prog,5*RS)}}
+ // fixed aim point: a small dot in the middle of the box, where an unguided round goes
+ g.strokeStyle=locked?'#7CFF8A':'rgba(255,255,255,0.9)';g.lineWidth=1.6*RS;g.lineCap='butt';{const a=Math.max(5*RS,hw*0.09);g.beginPath();g.moveTo(cx-a,cyy);g.lineTo(cx+a,cyy);g.moveTo(cx,cyy-a);g.lineTo(cx,cyy+a);g.stroke();g.beginPath();g.arc(cx,cyy,a*0.45,0,7);g.stroke()}
+ // lives: hearts at the top centre; the last one beats; a brief pink flash on the screen edges when one is lost
+ const n=PX.l,pulse=1+0.14*Math.sin(now*0.012*(n<=1?1.8:1));
+ for(let k=0;k<3;k++){const x=W/2+(k-1)*hs*2.2,y=hs*1.6,on=k<n,sc=on?(n<=1?pulse:1):0.85;g.save();g.translate(x,y);g.scale(sc,sc);g.fillStyle=on?'#ff4d6d':'rgba(255,255,255,0.22)';g.beginPath();g.moveTo(0,hs*0.5);g.bezierCurveTo(-hs*1.1,-hs*0.3,-hs*0.5,-hs*1,0,-hs*0.4);g.bezierCurveTo(hs*0.5,-hs*1,hs*1.1,-hs*0.3,0,hs*0.5);g.fill();g.restore()}
+ const since=performance.now()-pxFlash;if(since<700){const a=(1-since/700)*0.5,gr=g.createRadialGradient(W/2,H/2,Math.min(W,H)*0.35,W/2,H/2,Math.max(W,H)*0.75);gr.addColorStop(0,'rgba(255,60,90,0)');gr.addColorStop(1,`rgba(255,60,90,${a})`);g.fillStyle=gr;g.fillRect(0,0,W,H)}
+ // reload ring next to the box
+ const rl=PX.r;if(rl>0){g.strokeStyle='rgba(255,255,255,0.5)';g.lineWidth=3*RS;g.beginPath();g.arc(cx+hw+hs*1.4,cyy,hs*0.55,-Math.PI/2,-Math.PI/2+6.283*(1-rl/2));g.stroke()}else{g.fillStyle='rgba(120,220,255,0.9)';g.beginPath();g.arc(cx+hw+hs*1.4,cyy,hs*0.35,0,7);g.fill()}
+ // short message for an event
+ if(performance.now()-pxMsgAt<900){g.font=`bold ${Math.max(16*RS,0.035*H)|0}px system-ui`;g.textAlign='center';g.fillStyle=`rgba(255,255,255,${1-(performance.now()-pxMsgAt)/900})`;g.fillText(pxMsg,W/2,H*0.30)}
+ if(PX.l<=0){g.font=`bold ${Math.max(22*RS,0.06*H)|0}px system-ui`;g.textAlign='center';g.fillStyle='#ff4d6d';g.fillText('HẾT MẠNG',W/2,H*0.45)}}
+function pxReportCam(){if(typeof ws!=='undefined'&&ws&&ws.readyState===1&&performance.now()-pxLastCam>100){pxLastCam=performance.now();ws.send('cam:'+cam.x.toFixed(2)+','+cam.y.toFixed(2)+','+cam.z.toFixed(2)+','+cam.yaw.toFixed(4))}}
+let pxLastCam=0;
+
+// GL-END
+function clearWorldCaches(){HC.clear();PH.clear();LC.clear();CC.clear();OC.clear();OB.clear();RIB.clear();CL.clear();PR.clear();cellList=null;cellKeyLast='';styleCache.clear()}
+async function loadCity(slug){try{const r=await fetch('/city/'+slug+'.json');if(!r.ok)throw new Error('HTTP '+r.status);const P=await r.json();setWorld(makeRealWorld(P));return true}catch(e){$('hud').textContent='Không tải được bản đồ: '+e.message;return false}}
+function setWorld(w){$('cred').textContent=w.real?w.credit:'';WD=w;terrainRaw=w.terrainHeight;clearWorldCaches();BR.length=0;if(!w.real)findBridges();if(GLV)glBuildWorld()}
+let lastT=0,playT=0;function frame(now){const dtc=Math.min(0.1,(now-lastT)/1000||0.016);lastT=now;const W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+ if(!GLV){const sky=g.createLinearGradient(0,0,0,H*CYF-H*0.9*Math.tan(TILT));sky.addColorStop(0,'#1a3b5c');sky.addColorStop(0.7,'#6fa0c8');sky.addColorStop(1,'#8fb7d6');g.fillStyle=sky;g.fillRect(0,0,W,H);
+ const hz0=H*CYF-H*0.9*Math.tan(TILT);g.fillStyle='#7a9a7a';g.fillRect(0,Math.max(0,hz0),W,H)}
+ const R=IP.sample(now);if(R)playT=R.tt;
+ // While this page waits for the board to confirm a map switch, the packets still describe the OTHER map (drone at its old height, often under the new ground): keep drawing the last good frame and do not move the camera.
+ const waiting=mapWant!==null&&S&&S.cy!==mapWant;
+ if(S&&R&&waiting){   // new map is drawn, camera parked above its start point, no drone yet
+  const st=WD.start||[0,0],gz=terrainH(st[0],st[1]),k=1-Math.exp(-dtc*4);cam.x+=(st[0]-cam.x)*k;cam.y+=(st[1]-8-cam.y)*k;cam.z+=((gz+22)-cam.z)*k;  if(!(GLV&&glRender([st[0],st[1],gz],now,W,H)))drawWorld([st[0],st[1],gz],now)}
+ else if(S&&R){const d=R.p,ang=R.a;
+  const target={x:d[0]-Math.cos(ang[2])*6,y:d[1]-Math.sin(ang[2])*6,z:Math.max(d[2]+CAM_UP,terrainH(d[0]-Math.cos(ang[2])*6,d[1]-Math.sin(ang[2])*6)+1.2),yaw:ang[2]-Math.PI/2};
+  const k=1-Math.exp(-dtc*4.5);cam.x+=(target.x-cam.x)*k;cam.y+=(target.y-cam.y)*k;cam.z+=(target.z-cam.z)*k;let dy=target.yaw-cam.yaw;while(dy>Math.PI)dy-=2*Math.PI;while(dy<-Math.PI)dy+=2*Math.PI;cam.yaw+=dy*k;
+  // ---- Countryside. All of it is computed from the world functions: nothing is stored, nothing flickers. ----
+  if(!(GLV&&glRender(d,now,W,H)))drawWorld(d,now);
+  // sparse landmarks on the terrain so speed and height read clearly: posts every 60 m
+  if(false){const ST=60,px=Math.floor(d[0]/ST)*ST,py=Math.floor(d[1]/ST)*ST;for(let i=-2;i<=3;i++)for(let j=-2;j<=3;j++){const x=px+i*ST,y=py+j*ST;if(Math.hypot(x,y)<14)continue;const z=terrainH(x,y),a=project([x,y,z],cam,W,H),b=project([x,y,z+7],cam,W,H);if(!a||!b)continue;const k=Math.max(0,1-Math.hypot(x-d[0],y-d[1])/(ST*3));g.strokeStyle=`rgba(255,209,102,${0.6*k})`;g.lineWidth=2*RS;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}}
+  // landing pad
+  {const PS=WD.start||[0,0];for(const [a,b] of [[[-1.5,-1.5],[1.5,-1.5]],[[1.5,-1.5],[1.5,1.5]],[[1.5,1.5],[-1.5,1.5]],[[-1.5,1.5],[-1.5,-1.5]]])line3([PS[0]+a[0],PS[1]+a[1],terrainH(PS[0]+a[0],PS[1]+a[1])+0.02],[PS[0]+b[0],PS[1]+b[1],terrainH(PS[0]+b[0],PS[1]+b[1])+0.02],cam,W,H,'#e8c060',3*RS)}
+  // Drone geometry. The body axes expressed in the world: the propeller discs lie in the body x-y plane, so a circle built from
+  // these two axes is already tilted exactly like the drone and perspective turns it into the right ellipse.
+  const cr=Math.cos(ang[0]),sr=Math.sin(ang[0]),cp=Math.cos(ang[1]),sp=Math.sin(ang[1]),cy=Math.cos(ang[2]),sy=Math.sin(ang[2]);
+  function rot(v){let x=v[0],y=v[1],z=v[2];let y1=y*cr-z*sr,z1=y*sr+z*cr;y=y1;z=z1;let x2=x*cp+z*sp,z2=-x*sp+z*cp;x=x2;z=z2;return[x*cy-y*sy,x*sy+y*cy,z]}
+  const bx=rot([1,0,0]),by=rot([0,1,0]),bz=rot([0,0,1]),add=(a,b,k=1)=>[a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k];
+  const toWorld=v=>add(d,rot(v));
+  const arm=0.28,PR=0.13,motors=[[arm,arm,0.01],[arm,-arm,0.01],[-arm,-arm,0.01],[-arm,arm,0.01]],M=motors.map(toWorld),C=toWorld([0,0,0]),front=toWorld([arm*1.5,0,0.02]);
+  const disc=(c,n)=>{const pts=[];for(let k=0;k<n;k++){const a=k/n*Math.PI*2;pts.push(add(add(c,bx,Math.cos(a)*PR),by,Math.sin(a)*PR))}return pts};
+  // Shadow of the frame: every point slides along the light direction onto the terrain below it. It fades and softens with height.
+  const gH=(x,y)=>GLV&&GLV.T?glMeshH(x,y):terrainH(x,y),LX=0.35,LY=0.22,ground=p=>{let x=p[0],y=p[1],z=p[2];for(let it=0;it<3;it++){const h=gH(x,y);x=p[0]+LX*(p[2]-h);y=p[1]+LY*(p[2]-h)}return[x,y,gH(x,y)+0.05]};
+  const clear=Math.max(0,d[2]-terrainH(d[0],d[1])),sAlpha=0.42*Math.max(0.12,1-clear/30);
+  g.lineCap='round';
+  { const gC=ground(C),gM=M.map(ground);g.strokeStyle=`rgba(0,0,0,${sAlpha})`;g.lineWidth=Math.max(2,4*RS*(1-Math.min(0.6,clear/40)));
+    for(const m of gM)line3(gC,m,cam,W,H,g.strokeStyle,g.lineWidth);
+    g.fillStyle=`rgba(0,0,0,${sAlpha*0.55})`;
+    for(const m of M){const poly=disc(m,14).map(ground).map(p=>project(p,cam,W,H));if(poly.some(p=>!p))continue;g.beginPath();poly.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill()}
+    const sh=project(gC,cam,W,H);if(sh){const r=Math.max(2,0.09*H*0.9/sh[2]);g.fillStyle=`rgba(0,0,0,${sAlpha*0.9})`;g.beginPath();g.ellipse(sh[0],sh[1],r*1.5,r*0.6,0,0,7);g.fill()}}
+  // ---- Drone model: a carbon-black X-frame quadcopter with a faceted fuselage, ducted rotors, a gimbal camera and glowing navigation lights.
+  // Everything is a convex solid made of faces; a face is drawn only when it looks at the camera, and solids are painted far to near.
+  const camPos=[cam.x,cam.y,cam.z],dist2=p=>{const dx=p[0]-camPos[0],dy=p[1]-camPos[1],dz=p[2]-camPos[2];return dx*dx+dy*dy+dz*dz};
+  const L=(c,v)=>add(c,v,1);   // local point: body centre + body-frame vector (already rotated by toWorld below)
+  const DS=1.4,wp=(u,v,w)=>toWorld([u*DS,v*DS,w*DS]);   // body frame point -> world; the model is drawn 1.4x larger than the physical frame so it reads at chase-camera distance
+  function face(pts,col,ctr){const sc=pts.map(p=>project(p,cam,W,H));if(sc.some(p=>!p))return;
+   const a=pts[0],b2=pts[1],c2=pts[2];let nx=(b2[1]-a[1])*(c2[2]-a[2])-(b2[2]-a[2])*(c2[1]-a[1]),ny=(b2[2]-a[2])*(c2[0]-a[0])-(b2[0]-a[0])*(c2[2]-a[2]),nz=(b2[0]-a[0])*(c2[1]-a[1])-(b2[1]-a[1])*(c2[0]-a[0]);
+   let mx=0,my=0,mz=0;for(const p of pts){mx+=p[0];my+=p[1];mz+=p[2]}mx/=pts.length;my/=pts.length;mz/=pts.length;
+   if(nx*(mx-ctr[0])+ny*(my-ctr[1])+nz*(mz-ctr[2])<0){nx=-nx;ny=-ny;nz=-nz}
+   if(nx*(camPos[0]-mx)+ny*(camPos[1]-my)+nz*(camPos[2]-mz)<=0)return;
+   // light from above and slightly to one side: brighter faces that point up
+   const nl=Math.hypot(nx,ny,nz)||1,lit=0.42+0.58*Math.max(0,(nx*0.35+ny*0.2+nz*0.9)/nl);
+   g.fillStyle=`rgb(${(col[0]*lit)|0},${(col[1]*lit)|0},${(col[2]*lit)|0})`;g.beginPath();sc.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill()}
+  // a box from two opposite corners in the body frame (axis aligned in the body), as a list of 6 quads
+  function boxFaces(u0,u1,v0,v1,w0,w1){const P=[wp(u0,v0,w0),wp(u1,v0,w0),wp(u1,v1,w0),wp(u0,v1,w0),wp(u0,v0,w1),wp(u1,v0,w1),wp(u1,v1,w1),wp(u0,v1,w1)];
+   return{ctr:wp((u0+u1)/2,(v0+v1)/2,(w0+w1)/2),f:[[P[0],P[1],P[2],P[3]],[P[4],P[5],P[6],P[7]],[P[0],P[1],P[5],P[4]],[P[1],P[2],P[6],P[5]],[P[2],P[3],P[7],P[6]],[P[3],P[0],P[4],P[7]]]}}
+  // CYBERPUNK: a matte-black arrowhead hull with armour plates and tail fins, neon cyan edge lines, yellow hazard stripes on the arms, a red scanning eye, magenta tail lights,
+  // glowing rotor rings (front cyan, rear magenta) and a cyan under-glow. All solids are convex; prism() extrudes a convex outline.
+  const BLK=[18,20,26],GUN=[40,44,58],PLATE=[64,70,90],HZ=[255,214,0],CYN='0,240,255',MAG='255,43,214',solids=[];
+  const add1=(box,col)=>solids.push({box,col,d:dist2(box.ctr)});
+  const prism=(poly,w0,w1,col)=>{const n=poly.length,lo=poly.map(q=>wp(q[0],q[1],w0)),hi=poly.map(q=>wp(q[0],q[1],w1));let cu=0,cv=0;for(const q of poly){cu+=q[0];cv+=q[1]}
+   const ctr=wp(cu/n,cv/n,(w0+w1)/2),f=[lo,hi];for(let k=0;k<n;k++){const j=(k+1)%n;f.push([lo[k],lo[j],hi[j],hi[k]])}solids.push({box:{ctr,f},col,d:dist2(ctr)})};
+  const pulse=0.55+0.45*Math.sin(now*0.006),flick=0.7+0.3*Math.sin(now*0.031)*Math.sin(now*0.0113);
+  // under-glow: a cyan pool of light below the hull, drawn first so the body covers it
+  { const gc0=project(wp(0,0,-0.09),cam,W,H),gc1=project(wp(0.34,0,-0.09),cam,W,H);if(gc0&&gc1){const r=Math.hypot(gc1[0]-gc0[0],gc1[1]-gc0[1])*1.15,gr=g.createRadialGradient(gc0[0],gc0[1],0,gc0[0],gc0[1],r);
+    gr.addColorStop(0,`rgba(${CYN},${0.5*flick*(0.7+0.3*S.e)})`);gr.addColorStop(1,`rgba(${CYN},0)`);g.fillStyle=gr;g.beginPath();g.arc(gc0[0],gc0[1],r,0,7);g.fill()}}
+  // hull: arrowhead outline, canopy, battery cell under the belly
+  prism([[0.32,0],[0.12,0.10],[-0.10,0.12],[-0.20,0.06],[-0.20,-0.06],[-0.10,-0.12],[0.12,-0.10]],-0.03,0.03,GUN);
+  prism([[0.20,0],[0.08,0.055],[-0.08,0.06],[-0.14,0.03],[-0.14,-0.03],[-0.08,-0.06],[0.08,-0.055]],0.03,0.07,BLK);
+  prism([[0.10,0.05],[-0.12,0.06],[-0.12,-0.06],[0.10,-0.05]],-0.07,-0.03,[26,28,36]);
+  // armour plates on both flanks, and two tail fins
+  for(const sd of[-1,1]){add1(boxFaces(-0.14,0.10,sd>0?0.105:-0.155,sd>0?0.155:-0.105,-0.035,0.03),PLATE);add1(boxFaces(-0.25,-0.13,sd>0?0.044:-0.058,sd>0?0.058:-0.044,0.03,0.13),GUN)}
+  add1(boxFaces(0.15,0.24,-0.03,0.03,-0.09,-0.03),BLK);   // gimbal / sensor pod under the nose
+  // arms: thick angular bars with an octagonal motor pod at the end
+  const A=0.30,armEnds=[[A,A],[A,-A],[-A,-A],[-A,A]];
+  for(let i=0;i<4;i++){const [ex,ey]=armEnds[i],l=Math.hypot(ex,ey),ux=ex/l,uy=ey/l,nx2=-uy*0.026,ny2=ux*0.026,s0=0.08;
+   const P=[wp(ux*s0+nx2,uy*s0+ny2,-0.016),wp(ex+nx2,ey+ny2,-0.016),wp(ex-nx2,ey-ny2,-0.016),wp(ux*s0-nx2,uy*s0-ny2,-0.016),wp(ux*s0+nx2,uy*s0+ny2,0.02),wp(ex+nx2,ey+ny2,0.02),wp(ex-nx2,ey-ny2,0.02),wp(ux*s0-nx2,uy*s0-ny2,0.02)];
+   const ctr=wp(ex/2,ey/2,0);solids.push({box:{ctr,f:[[P[0],P[1],P[2],P[3]],[P[4],P[5],P[6],P[7]],[P[0],P[1],P[5],P[4]],[P[1],P[2],P[6],P[5]],[P[2],P[3],P[7],P[6]],[P[3],P[0],P[4],P[7]]]},col:GUN,d:dist2(ctr)});
+   const oct=[];for(let k=0;k<8;k++){const a=k/8*Math.PI*2+Math.PI/8;oct.push([ex+Math.cos(a)*0.052,ey+Math.sin(a)*0.052])}prism(oct,-0.04,0.045,PLATE)}
+  solids.sort((a,b)=>b.d-a.d);for(const sd of solids)for(const f of sd.box.f)face(f,sd.col,sd.box.ctr);
+  // neon: hull edge lines (cyan), canopy edges, a yellow chevron on the back, hazard stripes on the arms
+  {const e=(a,b,w,col)=>line3(wp(...a),wp(...b),cam,W,H,col,w),gc=`rgba(${CYN},${0.6+0.35*pulse})`,hz=`rgba(255,214,0,0.9)`;
+   const hull=[[0.32,0],[0.12,0.10],[-0.10,0.12],[-0.20,0.06],[-0.20,-0.06],[-0.10,-0.12],[0.12,-0.10]];
+   for(let k=0;k<hull.length;k++){const q=hull[k],r=hull[(k+1)%hull.length];e([q[0],q[1],0.031],[r[0],r[1],0.031],1.6*RS,gc)}
+   const can=[[0.20,0],[0.08,0.055],[-0.08,0.06],[-0.14,0.03]];for(let k=0;k<3;k++){e([can[k][0],can[k][1],0.071],[can[k+1][0],can[k+1][1],0.071],1.2*RS,`rgba(${MAG},0.85)`);e([can[k][0],-can[k][1],0.071],[can[k+1][0],-can[k+1][1],0.071],1.2*RS,`rgba(${MAG},0.85)`)}
+   e([0.0,0.045,0.0715],[0.09,0,0.0715],1.8*RS,hz);e([0.0,-0.045,0.0715],[0.09,0,0.0715],1.8*RS,hz);e([-0.07,0.045,0.0715],[0.02,0,0.0715],1.8*RS,hz);e([-0.07,-0.045,0.0715],[0.02,0,0.0715],1.8*RS,hz);
+   for(const [ex,ey] of armEnds){const l=Math.hypot(ex,ey);e([ex/l*0.12,ey/l*0.12,0.0205],[ex*0.85,ey*0.85,0.0205],2.2*RS,hz)}
+   for(const sd of[-1,1]){const tip=project(wp(-0.25,sd*0.051,0.13),cam,W,H);if(tip){const r=Math.max(1.6,0.014*H*0.9/tip[2]*2);g.fillStyle=`rgba(${MAG},${0.6+0.4*pulse})`;g.beginPath();g.arc(tip[0],tip[1],r,0,7);g.fill()}}
+   // the red eye: a glowing slit at the nose that flickers
+   const eye=project(wp(0.285,0,0.0),cam,W,H),eye2=project(wp(0.30,0,0.0),cam,W,H);if(eye){const r=Math.max(2,0.02*H*0.9/eye[2]*2),gr=g.createRadialGradient(eye[0],eye[1],0,eye[0],eye[1],r*3);gr.addColorStop(0,`rgba(255,40,70,${0.95*flick})`);gr.addColorStop(1,'rgba(255,40,70,0)');g.fillStyle=gr;g.beginPath();g.arc(eye[0],eye[1],r*3,0,7);g.fill()}
+   const lens=project(wp(0.215,0,-0.095),cam,W,H);if(lens){g.fillStyle=`rgba(${CYN},${0.7+0.3*pulse})`;g.beginPath();g.arc(lens[0],lens[1],Math.max(1.4,0.012*H*0.9/lens[2]*2),0,7);g.fill()}}
+  // rotors: neon rings (front cyan, rear magenta), a wide soft halo behind a thin bright rim, two slim blades that blur into a disc at high throttle
+  const PR2=0.17*1.4,disc2=(c,n,rr)=>{const pts=[];for(let k=0;k<n;k++){const a=k/n*Math.PI*2;pts.push(add(add(c,bx,Math.cos(a)*rr),by,Math.sin(a)*rr))}return pts};
+  const spin=now*0.06*(0.25+S.e*1.7),order=[0,1,2,3].sort((a,b)=>dist2(wp(armEnds[b][0],armEnds[b][1],0.04))-dist2(wp(armEnds[a][0],armEnds[a][1],0.04)));
+  for(const i of order){const m=wp(armEnds[i][0],armEnds[i][1],0.045),front=i<2,col=front?CYN:MAG;
+   const ring=disc2(m,28,PR2).map(q=>project(q,cam,W,H));if(!ring.some(q=>!q)){g.fillStyle=`rgba(${col},${0.05+0.16*S.e})`;g.beginPath();ring.forEach((q,k)=>k?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();g.fill();
+    g.strokeStyle=`rgba(${col},0.2)`;g.lineWidth=5*RS;g.stroke();g.strokeStyle=`rgba(${col},${0.7+0.3*pulse})`;g.lineWidth=1.5*RS;g.stroke()}
+   for(let b=0;b<2;b++){const a=spin+i*1.1+b*Math.PI/2,t1=add(add(m,bx,Math.cos(a)*PR2*0.96),by,Math.sin(a)*PR2*0.96),t2=add(add(m,bx,-Math.cos(a)*PR2*0.96),by,-Math.sin(a)*PR2*0.96);line3(t2,t1,cam,W,H,`rgba(${col},${0.9-0.55*S.e})`,(1.3+0.6*(1-S.e))*RS)}
+   const hub=project(m,cam,W,H);if(hub){g.fillStyle=front?'#bff9ff':'#ffc2f3';g.beginPath();g.arc(hub[0],hub[1],Math.max(1.6,0.011*H*0.9/hub[2]*3),0,7);g.fill()}}
+  if(PX&&!waiting){const items=[];for(let i=0;i<3;i++){const t=PX.T[i];if(t&&t[0]!==3){const c=project([t[2],t[3],t[4]],cam,W,H);if(c)items.push([c[2],()=>pxDrawTarget(t,i,now,W,H)])}}items.sort((a,b)=>b[0]-a[0]);for(const it of items)it[1]();pxDrawPuffs(now,W,H);pxDrawRounds(W,H);pxDrawHud(now,W,H,d,ang);pxReportCam()}
+  if(S.c){const q=project(C,cam,W,H);if(q){g.fillStyle='rgba(255,80,80,0.8)';g.beginPath();g.arc(q[0],q[1],Math.max(6,0.16*H*0.9/q[2]),0,7);g.fill()}}   // crash flash
+  $('hud').textContent=`độ cao ${(S.p[2]-terrainH(S.p[0],S.p[1])).toFixed(1)} m (so với đất) · tốc độ ${Math.hypot(S.v[0],S.v[1],S.v[2]).toFixed(1)} m/s · ga ${(S.t*100).toFixed(0)}%\nroll ${S.b[0].toFixed(0)}° pitch ${S.b[1].toFixed(0)}° yaw ${S.b[2].toFixed(0)}°\nIMU ${S.r} Hz · WS ${hz.toFixed(0)} Hz ${S.cal?'':'· giữ yên để hiệu chỉnh'}\nĐồ họa: ${GLV?'WebGL · '+GLWHY:'canvas 2D (dự phòng) · '+GLWHY}`;
+  // The board is the authority on which map is active, but only when it CHANGES by itself (another phone switched it). While this page waits for its own request
+  // to be applied (mapWant), the packets still carry the old map and must be ignored; otherwise they flip the page straight back.
+  if(S.cy!==undefined){if(mapWant!==null){if(S.cy===mapWant){mapWant=null;cityShown=S.cy}}
+   else if(S.cy!==cityShown){cityShown=S.cy;if(S.cy<0&&WD.real){setWorld(WD0);$('mw').textContent=MAPTXT()}else if(S.cy>=0&&!WD.real&&!cityLoading){cityLoading=true;loadCity('lai_chau').then(ok=>{cityLoading=false;$('mw').textContent=MAPTXT()})}}}
+  sndUpdate(S);
+  $('fill').style.height=(S.t*100)+'%';$('fill').style.background=S.t>(S.hv||0.5)?'#e93':'#4c8';$('hov').style.bottom=((S.hv||0.5)*100)+'%';$('hovt').style.bottom='calc(10px + '+((S.hv||0.5)*46)+'vh)';$('msg').style.display=S.c?'block':'none'}
+ requestAnimationFrame(frame)}
+if(glInit()){glBuildWorld();if(RETRO)setRetro(true)}
+requestAnimationFrame(frame);
+</script></body></html>)GAMEPAGE";

@@ -1,0 +1,61 @@
+// ===== WebGL renderer (depth buffer). Every surface is a triangle with a depth test, so draw order can never be wrong. =====
+// Source lives in tools/gl/*.js; tools/embed_gl.py splices it into GamePage.h between the GL markers. The 2D canvas stays as an overlay (drone) and as a fallback.
+var GLV=null,GLWHY='';
+const GPAL=`const vec3 PAL[16]=vec3[16](vec3(22,40,74),vec3(52,96,150),vec3(110,164,206),vec3(178,214,234),vec3(30,58,38),vec3(54,98,56),vec3(92,142,66),vec3(150,184,92),vec3(98,72,48),vec3(166,136,96),vec3(212,186,120),vec3(78,78,86),vec3(148,146,142),vec3(150,62,50),vec3(70,118,170),vec3(238,236,226));
+uniform int uRetro;
+// 16-colour palette + 4x4 ordered (Bayer) dither: the look of old 16-colour graphics. Nearest colour by a luma-weighted distance.
+vec3 retro(vec3 c){int x=int(mod(gl_FragCoord.x,4.)),y=int(mod(gl_FragCoord.y,4.));
+ float b[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);c+=(b[y*4+x]/16.-0.47)*0.075;
+ vec3 best=PAL[0];float bd=1e9;for(int i=0;i<16;i++){vec3 p=PAL[i]/255.;vec3 d=(c-p)*vec3(0.9,1.2,0.6);float e=dot(d,d);if(e<bd){bd=e;best=p;}}return best;}`;
+const GLS={
+vs:`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;
+uniform vec3 uCam;uniform vec4 uRot;uniform vec4 uProj;
+out vec3 vW;out vec3 vCol;
+void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*uRot.x,q1=d.z*uRot.z+dep*uRot.w,q2=dep*uRot.z-d.z*uRot.w;
+ gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol;}`,
+fs:`#version 300 es
+precision highp float;
+in vec3 vW;in vec3 vCol;out vec4 o;
+uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;
+`+GPAL+`
+void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
+ float dist=length(vW-uCam),l,fog;vec3 c;
+ if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));}else c=vCol;
+ if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
+ else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
+ vec3 col=mix(c*l,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
+ if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
+svs:`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
+sfs:`#version 300 es
+precision highp float;uniform vec2 uHz;out vec4 o;
+`+GPAL+`
+void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=vec3(26.,59.,92.)/255.,b=vec3(111.,160.,200.)/255.,c=vec3(143.,183.,214.)/255.;
+ vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
+ const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
+function glInit(){let gl=null;try{gl=$('gl').getContext('webgl2',{antialias:true,alpha:false,powerPreference:'high-performance'})}catch(e){}
+ if(!gl){GLWHY='trình duyệt không cấp WebGL2 (tăng tốc phần cứng tắt hoặc GPU bị chặn)';return false}
+ try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
+  GLV.emptyVao=gl.createVertexArray();const ext=gl.getExtension('EXT_texture_filter_anisotropic');GLV.aniso=ext?Math.min(8,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):0;GLV.anisoExt=ext;glResize();return true}
+ catch(e){console.log('GL init failed',e);GLWHY='lỗi shader/GPU: '+String(e.message).split('\n')[0].slice(0,90);GLV=null;return false}}
+// Retro look: render at a low fixed height, let the browser scale it up with hard pixels (CSS image-rendering), and cut colours to the 16-colour palette in the shader.
+let RETRO=localStorage.getItem('retro')==='1';const RETRO_H=270;
+function glResize(){if(!GLV||!GLV.gl)return;const c=GLV.gl.canvas;if(RETRO){c.height=RETRO_H;c.width=Math.max(2,Math.round(RETRO_H*cv.width/cv.height))}else{c.width=cv.width;c.height=cv.height}c.style.imageRendering=RETRO?'pixelated':'auto'}
+function setRetro(on){RETRO=on;localStorage.setItem('retro',on?'1':'0');glResize();$('rt').textContent='Màu: '+(on?'retro 16':'đầy đủ')}
+// ---- geometry builder: interleaved 16-byte vertices (3 float position, 3 byte colour, 1 pad) ----
+function Geo(cap){this.n=0;this.cap=Math.max(16,Math.ceil(cap||4096));   // always a whole number of vertices (a fractional size breaks the typed array)
+ this.buf=new ArrayBuffer(this.cap*16);this.f=new Float32Array(this.buf);this.u=new Uint8ClampedArray(this.buf)}
+Geo.prototype.v=function(x,y,z,c){if(this.n>=this.cap){const nb=new ArrayBuffer(Math.ceil(this.cap)*32);new Uint8Array(nb).set(new Uint8Array(this.buf));this.buf=nb;this.f=new Float32Array(nb);this.u=new Uint8ClampedArray(nb);this.cap*=2}
+ const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2]};
+Geo.prototype.tri=function(a,b,c,col){this.v(a[0],a[1],a[2],col);this.v(b[0],b[1],b[2],col);this.v(c[0],c[1],c[2],col)};
+Geo.prototype.quad=function(a,b,c,d,col){this.tri(a,b,c,col);this.tri(a,c,d,col)};
+Geo.prototype.box=function(P,col){this.quad(P[0],P[1],P[5],P[4],col);this.quad(P[1],P[2],P[6],P[5],col);this.quad(P[2],P[3],P[7],P[6],col);this.quad(P[3],P[0],P[4],P[7],col);this.quad(P[4],P[5],P[6],P[7],col)};
+function glUpload(geo,dynamic,into){const gl=GLV.gl;let m=into;if(!m){m={vao:gl.createVertexArray(),vb:gl.createBuffer(),n:0};gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,16,12)}
+ gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(geo.buf,0,geo.n*16),dynamic?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);m.n=geo.n;gl.bindVertexArray(null);return m}
+function glFree(m){if(m&&GLV){GLV.gl.deleteVertexArray(m.vao);GLV.gl.deleteBuffer(m.vb)}}
+function glDraw(m){if(!m||!m.n)return;const gl=GLV.gl;gl.bindVertexArray(m.vao);gl.drawArrays(gl.TRIANGLES,0,m.n)}

@@ -1,0 +1,35 @@
+// ---- Tiled world for big real maps (more than ~1.6 km across). The map is cut into 400 m tiles. A tile is built the first time the drone is within ~1.3 km,
+// kept while within ~1.9 km, then freed. Each tile has its own ground mesh (9 m cells, with a 1-cell skirt), roads, buildings and trees. Far away, one coarse mesh (40 m cells) covers everything. ----
+const TILES=new Map();let TILE_FAR=null,tileQueue=[],tileLast='';
+function tileKey(i,j){return i+','+j}
+function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo=new Geo(n*n*6+n*24);
+ const H=(a,b)=>glMeshH(x0+a*c,y0+b*c);
+ for(let b=0;b<n;b++)for(let a=0;a<n;a++){const X=x0+a*c,Y=y0+b*c,col=gcol(X+c/2,Y+c/2),p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,col);geo.tri(p,r,t,col)}
+ const sk=(ax,ay,az,bx,by,bz,col)=>geo.quad([ax,ay,az],[bx,by,bz],[bx,by,bz-14],[ax,ay,az-14],col);   // skirt: hides hairlines between neighbouring tiles
+ for(let k=0;k<n;k++){const X=x0+k*c;sk(X,y0,H(k,0),X+c,y0,H(k+1,0),gcol(X+c/2,y0+c/2));sk(X,y0+TILE,H(k,n),X+c,y0+TILE,H(k+1,n),gcol(X+c/2,y0+TILE-c/2));
+  const Y=y0+k*c;sk(x0,Y,H(0,k),x0,Y+c,H(0,k+1),gcol(x0+c/2,Y+c/2));sk(x0+TILE,Y,H(n,k),x0+TILE,Y+c,H(n,k+1),gcol(x0+TILE-c/2,Y+c/2))}
+ const T={i,j,ground:glUpload(geo,false)};
+ // linear features and objects that fall inside this tile
+ const lin=new Geo(8000),inT=(x,y)=>x>=x0&&x<x0+TILE&&y>=y0&&y<y0+TILE;
+ const dust=[176,150,108],verge=[112,138,74],asph=[128,126,120],water=[62,118,160],bank=[122,112,84];
+ for(const r of WD.roads){let near=false;for(const q of r.p)if(q[0]>x0-40&&q[0]<x0+TILE+40&&q[1]>y0-40&&q[1]<y0+TILE+40){near=true;break}if(!near)continue;
+  const pts=densify(r.p,3.5).filter(q=>inT(q[0],q[1])&&!WD.lakeAt(q[0],q[1]));if(pts.length<2)continue;const big=r.w>=7,half=Math.max(r.park?0.8:1.6,r.w*0.5);
+  glRibbon(lin,pts,half+(big?1.4:(r.park?0.4:1.0)),0.10,verge);glRibbon(lin,pts,half,0.18,big?asph:dust);if(big)glRibbon(lin,pts,0.18,0.26,[236,236,226])}
+ for(const r of WD.rivers){const pts=densify(r.p,3.5).filter(q=>inT(q[0],q[1]));if(pts.length<2)continue;glRibbon(lin,pts,r.w*0.5+1.2,0.08,bank);glRibbon(lin,pts,r.w*0.5,0.16,water)}
+ T.lin=glUpload(lin,false);
+ const ob=new Geo(20000),BS=64;
+ for(let bx=Math.floor(x0/BS);bx<Math.ceil((x0+TILE)/BS);bx++)for(let by=Math.floor(y0/BS);by<Math.ceil((y0+TILE)/BS);by++){const blk=objBlock(bx,by,BS);
+  for(const o of blk.trees)if(inT(o.x,o.y))glTree(ob,o);for(const o of blk.flowers)if(inT(o.x,o.y))glFlower(ob,o);for(const o of blk.reeds)if(inT(o.x,o.y))glReed(ob,o)}
+ for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k))}
+ for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
+ T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs)}
+// one tile per frame at most, nearest first, so the frame never stalls for long
+function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=4,wanted=[];
+ for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>1300)continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}
+ wanted.sort((a,b)=>a[0]-b[0]);for(const [dd,i,j] of wanted)if(!TILES.has(tileKey(i,j))){glBuildTile(i,j);break}
+ for(const [k,T] of TILES){const dd=Math.hypot((T.i+0.5)*TILE-d[0],(T.j+0.5)*TILE-d[1]);if(dd>1900){glFreeTile(T);TILES.delete(k)}}}
+function glBuildFar(){if(TILE_FAR){glFree(TILE_FAR);TILE_FAR=null}const F=WD.half+300,fc=40,n=Math.round(2*F/fc),g=new Geo(n*n*6),hh=new Map(),fh=(i,j)=>{const k=i*10007+j;let v=hh.get(k);if(v===undefined){v=terrainH(-F+i*fc,-F+j*fc);hh.set(k,v)}return v};
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){const x0=-F+i*fc,y0=-F+j*fc,col=gcol(x0+fc/2,y0+fc/2),a=[x0,y0,fh(i,j)-2],b=[x0+fc,y0,fh(i+1,j)-2],d=[x0+fc,y0+fc,fh(i+1,j+1)-2],e=[x0,y0+fc,fh(i,j+1)-2];g.tri(a,b,d,col);g.tri(a,d,e,col)}   // 2 m lower than the tiles so the tiles always win
+ TILE_FAR=glUpload(g,false)}
+function glClearTiles(){for(const T of TILES.values())glFreeTile(T);TILES.clear();tileLast='';if(TILE_FAR){glFree(TILE_FAR);TILE_FAR=null}}
