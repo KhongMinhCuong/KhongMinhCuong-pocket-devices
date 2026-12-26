@@ -42,12 +42,13 @@ function pxDrawHud(now,W,H,d,ang){if(!PX)return;
  const locked=PX.lk===1,prog=PX.li>=0&&!locked?Math.min(1,PX.lt/PRX.LOCK_T):(locked?1:0),col=locked?'#7CFF8A':(PX.li>=0?'#ffd166':'rgba(255,255,255,0.85)');
  const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],ARM=0.28;
  // brackets [ ]: the left pair runs q0->q3 (top-left to bottom-left), the right pair q1->q2; each has short arms along the top and bottom edges
- g.strokeStyle=col;g.lineWidth=2.4*RS;g.lineCap='square';g.beginPath();
+ const inRange=PX.li>=0;   // brackets, leader and progress bar only while a target is inside the aim window
+ if(inRange){g.strokeStyle=col;g.lineWidth=2.4*RS;g.lineCap='square';g.beginPath();
  for(const [t0,t1,u0,u1] of [[q[0],q[3],q[1],q[0]],[q[1],q[2],q[0],q[1]]]){   // side edge t0->t1; arms go along the top edge (from t0 towards u1) and the bottom edge
   const topArm=lerp(t0,t0===q[0]?q[1]:q[0],ARM),botArm=lerp(t1,t1===q[3]?q[2]:q[3],ARM);g.moveTo(topArm[0],topArm[1]);g.lineTo(t0[0],t0[1]);g.lineTo(t1[0],t1[1]);g.lineTo(botArm[0],botArm[1])}
- g.stroke();
+ g.stroke()}
  // leader line from the drone's nose to the centre of the box: this is where an unguided round goes
- {const nz=project([d[0]+Math.cos(az0)*Math.cos(-ang[1])*1.6,d[1]+Math.sin(az0)*Math.cos(-ang[1])*1.6,d[2]+Math.sin(-ang[1])*1.6],cam,W,H);
+ if(inRange){const nz=project([d[0]+Math.cos(az0)*Math.cos(-ang[1])*1.6,d[1]+Math.sin(az0)*Math.cos(-ang[1])*1.6,d[2]+Math.sin(-ang[1])*1.6],cam,W,H);
   if(nz){g.save();g.setLineDash([5*RS,6*RS]);g.strokeStyle=locked?'rgba(124,255,138,0.7)':'rgba(255,255,255,0.45)';g.lineWidth=1.6*RS;g.beginPath();g.moveTo(nz[0],nz[1]);g.lineTo(centre[0],centre[1]);g.stroke();g.restore();
    g.fillStyle=g.strokeStyle;g.beginPath();g.arc(nz[0],nz[1],2.6*RS,0,7);g.fill()}}
  const cx=centre[0],cyy=centre[1],hw=Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1])/2,hh=Math.hypot(q[3][0]-q[0][0],q[3][1]-q[0][1])/2,hs=Math.max(14*RS,0.03*H);
@@ -59,7 +60,7 @@ function pxDrawHud(now,W,H,d,ang){if(!PX)return;
     g.moveTo(c[0]-s*0.4,c[1]-s*0.7);g.quadraticCurveTo(c[0]-s*0.85,c[1],c[0]-s*0.4,c[1]+s*0.7);g.moveTo(c[0]+s*0.4,c[1]-s*0.7);g.quadraticCurveTo(c[0]+s*0.85,c[1],c[0]+s*0.4,c[1]+s*0.7);   // { }
     g.moveTo(c[0]-s*0.28,c[1]);g.lineTo(c[0]+s*0.28,c[1]);g.moveTo(c[0],c[1]-s*0.28);g.lineTo(c[0],c[1]+s*0.28);g.stroke()}}}   // +
  // lock progress bar under the box
- const bx0=(q[3][0]+q[2][0])/2-hw,by0=(q[3][1]+q[2][1])/2+8*RS;g.fillStyle='rgba(0,0,0,0.35)';g.fillRect(bx0,by0,2*hw,5*RS);if(prog>0){g.fillStyle=locked?'#7CFF8A':'#ffd166';g.fillRect(bx0,by0,2*hw*prog,5*RS)}
+ if(inRange){const bx0=(q[3][0]+q[2][0])/2-hw,by0=(q[3][1]+q[2][1])/2+8*RS;g.fillStyle='rgba(0,0,0,0.35)';g.fillRect(bx0,by0,2*hw,5*RS);if(prog>0){g.fillStyle=locked?'#7CFF8A':'#ffd166';g.fillRect(bx0,by0,2*hw*prog,5*RS)}}
  // fixed aim point: a small dot in the middle of the box, where an unguided round goes
  g.strokeStyle=locked?'#7CFF8A':'rgba(255,255,255,0.9)';g.lineWidth=1.6*RS;g.lineCap='butt';{const a=Math.max(5*RS,hw*0.09);g.beginPath();g.moveTo(cx-a,cyy);g.lineTo(cx+a,cyy);g.moveTo(cx,cyy-a);g.lineTo(cx,cyy+a);g.stroke();g.beginPath();g.arc(cx,cyy,a*0.45,0,7);g.stroke()}
  // lives: hearts at the top centre; the last one beats; a brief pink flash on the screen edges when one is lost

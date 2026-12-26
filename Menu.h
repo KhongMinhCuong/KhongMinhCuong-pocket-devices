@@ -6,13 +6,13 @@
 bool menuOpen = false; volatile bool evBootTapField = false;
 int menuSel = 0;
 uint32_t menuIdleAt = 0;
-enum MenuId : uint8_t { MI_WIFI, MI_LIGHT, MI_MODE, MI_HEART, MI_MIC, MI_VOL, MI_DRONE, MI_COMPASS, MI_FIELD, MI_UPDATE, MI_EXIT };
+enum MenuId : uint8_t { MI_WIFI, MI_LIGHT, MI_MODE, MI_HEART, MI_MIC, MI_VOL, MI_DRONE, MI_COMPASS, MI_FIELD, MI_UPDATE, MI_MAPS, MI_EXIT };
 // Items that only mean something in one app (hearts, mic, fish transfer mode) are listed only while that app is on screen.
 int menuItems(uint8_t *ids) {
   int n = 0; const bool tank = appMode == MODE_AQUARIUM;
   ids[n++] = MI_WIFI; ids[n++] = MI_LIGHT;
   if (tank) { ids[n++] = MI_MODE; ids[n++] = MI_HEART; ids[n++] = MI_MIC; }
-  ids[n++] = MI_VOL; ids[n++] = MI_DRONE; ids[n++] = MI_COMPASS; ids[n++] = MI_FIELD; ids[n++] = MI_UPDATE; ids[n++] = MI_EXIT;
+  ids[n++] = MI_VOL; ids[n++] = MI_DRONE; ids[n++] = MI_COMPASS; ids[n++] = MI_FIELD; ids[n++] = MI_UPDATE; ids[n++] = MI_MAPS; ids[n++] = MI_EXIT;
   return n;
 }
 const uint8_t BRIGHT_LEVELS[4] = {25, 50, 75, 100};
@@ -48,6 +48,7 @@ void menuSelect() {
     case MI_COMPASS: menuOpen = false; if (appMode == MODE_COMPASS) compassStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_FIELD) fieldStop(); compassStart(); } return;
     case MI_FIELD: menuOpen = false; if (appMode == MODE_FIELD) fieldStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_COMPASS) compassStop(); fieldStart(); } return;
     case MI_UPDATE: menuOpen = false; otaUpdate(); return;
+    case MI_MAPS: menuOpen = false; mapsUpdate(); return;
     default: menuOpen = false;
   }
 }
@@ -104,13 +105,19 @@ void menuTick(uint32_t now) {
 
 void drawMenu() {
   if (!menuOpen) return;
+  constexpr int ROWS = 6, ROW_H = 27, LIST_Y = 40;   // 6 visible rows, 27 px apart (text is 16 px tall): the list scrolls to follow the selection
+  static int top = 0;
+  uint8_t ids[MI_EXIT + 1]; const int n = menuItems(ids); if (menuSel >= n) menuSel = 0;
+  if (menuSel < top) top = menuSel; else if (menuSel >= top + ROWS) top = menuSel - ROWS + 1;
+  if (top > n - ROWS) top = n > ROWS ? n - ROWS : 0;
   canvas.fillRoundRect(14, 10, 212, 220, 8, rgb(10, 20, 30));
   canvas.drawRoundRect(14, 10, 212, 220, 8, rgb(120, 190, 200));
   canvas.setTextSize(2);
-  canvas.setTextColor(rgb(226, 217, 139)); canvas.setCursor(78, 16); canvas.print("SETTINGS");
-  uint8_t ids[MI_EXIT + 1]; const int n = menuItems(ids);
-  for (int i = 0; i < n; ++i) {
-    char l[24];
+  canvas.setTextColor(rgb(226, 217, 139)); canvas.setCursor(40, 16); canvas.print("SETTINGS");
+  canvas.setTextSize(1); canvas.setTextColor(rgb(120, 150, 155)); canvas.setCursor(176, 20); canvas.printf("%d/%d", menuSel + 1, n);
+  canvas.setTextSize(2);
+  for (int r = 0; r < ROWS && top + r < n; ++r) {
+    const int i = top + r; char l[24];
     switch (ids[i]) {
       case MI_WIFI: snprintf(l, 24, "WiFi: %s", networkReady ? "ON" : networkWanted ? "..." : "OFF"); break;
       case MI_LIGHT: snprintf(l, 24, "Light: %d%%", brightness); break;
@@ -120,15 +127,19 @@ void drawMenu() {
       case MI_VOL: snprintf(l, 24, "Volume: %d%%", soundVolume); break;
       case MI_DRONE: snprintf(l, 24, appMode == MODE_AQUARIUM ? "Play: Drone" : "Back: Aquarium"); break;
       case MI_COMPASS: snprintf(l, 24, appMode == MODE_COMPASS ? "Compass: stop" : "Compass test"); break;
-      case MI_FIELD: snprintf(l, 24, appMode == MODE_FIELD ? "Field meter: stop" : "Field meter"); break;
+      case MI_FIELD: snprintf(l, 24, appMode == MODE_FIELD ? "Field: stop" : "Field meter"); break;
       case MI_UPDATE: snprintf(l, 24, "Update FW"); break;
+      case MI_MAPS: snprintf(l, 24, "Update maps"); break;
       default: snprintf(l, 24, "Exit");
     }
-    int y = 33 + i * 16;
-    if (i == menuSel) canvas.fillRect(22, y - 3, 196, 15, rgb(60, 120, 130));
+    const int y = LIST_Y + r * ROW_H;
+    if (i == menuSel) canvas.fillRoundRect(20, y - 4, 190, 24, 5, rgb(60, 120, 130));
     canvas.setTextColor(i == menuSel ? ST77XX_WHITE : rgb(150, 190, 195));
-    canvas.setCursor(32, y); canvas.print(l);
+    canvas.setCursor(28, y); canvas.print(l);
   }
+  { const uint16_t ac = rgb(226, 217, 139);   // more above / below the window
+    if (top > 0) canvas.fillTriangle(216, 40, 212, 46, 220, 46, ac);
+    if (top + ROWS < n) canvas.fillTriangle(216, 200, 212, 194, 220, 194, ac); }
   canvas.setTextSize(1); canvas.setTextColor(rgb(120, 150, 155));
   canvas.setCursor(34, 216); canvas.print("BOOT: next   PLUS: change");
 }

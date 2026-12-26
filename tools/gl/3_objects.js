@@ -66,13 +66,33 @@ function glReed(geo,o){const z=glMeshH(o.x,o.y),w=0.05,c=[120,134,70];geo.box([[
 function glBridge(geo,b){const x=b.x,y=b.y,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5,deck=Math.max(glMeshH(x,y-hl),glMeshH(x,y+hl))+0.35;
  geo.quad([x-hw,y-hl,deck],[x+hw,y-hl,deck],[x+hw,y+hl,deck],[x-hw,y+hl,deck],[130,102,70]);geo.quad([x-hw,y-hl,deck-0.4],[x+hw,y-hl,deck-0.4],[x+hw,y+hl,deck-0.4],[x-hw,y+hl,deck-0.4],[96,70,48]);
  for(const sd of[-1,1]){const xx=x+sd*hw;geo.quad([xx,y-hl,deck],[xx,y+hl,deck],[xx,y+hl,deck+0.9],[xx,y-hl,deck+0.9],[96,70,48])}}
+// ---- Night lights. Emissive meshes are drawn in uMode 3 (always lit; the shader ramps them with uNight). Lamps stand along the roads, porch lights on houses, neon signs on the cyber map. ----
+const GLAMP=[255,214,140],GNEON=[[255,40,160],[20,235,255],[180,60,255],[255,120,30]];
+function glLampPost(geo,x,y,hgt,col){const z=glMeshH(x,y),w=0.09;geo.box([[x-w,y-w,z],[x+w,y-w,z],[x+w,y+w,z],[x-w,y+w,z],[x-w,y-w,z+hgt],[x+w,y-w,z+hgt],[x+w,y+w,z+hgt],[x-w,y+w,z+hgt]],[60,60,66]);
+ const r=0.38;geo.box([[x-r,y-r,z+hgt],[x+r,y-r,z+hgt],[x+r,y+r,z+hgt],[x-r,y+r,z+hgt],[x-r,y-r,z+hgt+0.5],[x+r,y-r,z+hgt+0.5],[x+r,y+r,z+hgt+0.5],[x-r,y+r,z+hgt+0.5]],col)}
+function glRoadLamps(lamps,glow){   // every ~26 m along each road, alternating sides
+ const P=glParams(),nh=P.nh,cyber=!!WD.cyber;let n=0;
+ for(const r of WD.roads||[]){const pts=r.p;if(!pts||pts.length<2)continue;let carry=13;for(let i=0;i<pts.length-1;i++){const ax=pts[i][0],ay=pts[i][1],bx=pts[i+1][0],by=pts[i+1][1],L=Math.hypot(bx-ax,by-ay);if(L<1)continue;const dx=(bx-ax)/L,dy=(by-ay)/L;
+   for(let t=carry;t<L;t+=26,carry=t-L+0){const x=ax+dx*t,y=ay+dy*t;if(Math.abs(x)>=nh||Math.abs(y)>=nh)continue;const side=(n++&1)?1:-1,off=(r.w||6)*0.5+1.2,px=x-dy*off*side,py=y+dx*off*side;
+    glLampPost(lamps,px,py,cyber?7.5:6,cyber?GNEON[n%2?1:0]:GLAMP);if(cyber&&n%3===0){const z=glMeshH(px,py)+7.8;glow.quad([px-1.2,py-0.05,z],[px+1.2,py-0.05,z],[px+1.2,py-0.05,z+0.5],[px-1.2,py-0.05,z+0.5],GNEON[(n>>1)&3])}}
+   carry=carry-L>0?carry-L:carry+0}}}   // (the spacing continues across segments)
+function glHouseLights(geo,h){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,glMeshH(h.x,h.y)+w],cyber=!!WD.cyber,fl=Math.max(1,h.lv||2),hh=fl*3.1;
+ const k=WD.hash2(Math.floor(h.x),Math.floor(h.y),41);
+ geo.quad(P(-0.5,-hd-0.12,2.3),P(0.5,-hd-0.12,2.3),P(0.5,-hd-0.12,2.9),P(-0.5,-hd-0.12,2.9),cyber?GNEON[Math.floor(k*4)]:GLAMP);   // porch light by the door
+ if(cyber&&hh>=12){const col=GNEON[Math.floor(k*4)];   // tall towers: a neon band round the top and a vertical sign on the street face
+  for(const [u0,v0,u1,v1] of[[-hw,-hd,hw,-hd],[hw,-hd,hw,hd],[hw,hd,-hw,hd],[-hw,hd,-hw,-hd]]){const a=P(u0,v0,hh-1.4),b=P(u1,v1,hh-1.4),a2=P(u0,v0,hh-0.8),b2=P(u1,v1,hh-0.8);geo.quad(a,b,b2,a2,col)}
+  if(h.w>10)geo.quad(P(-hw*0.25,-hd-0.2,hh*0.35),P(hw*0.25,-hd-0.2,hh*0.35),P(hw*0.25,-hd-0.2,hh*0.8),P(-hw*0.25,-hd-0.2,hh*0.8),GNEON[(Math.floor(k*4)+1)&3])}}
 function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  for(let bx=Math.floor(-nh/BS);bx<=Math.floor(nh/BS);bx++)for(let by=Math.floor(-nh/BS);by<=Math.floor(nh/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glTree(geo,o);for(const o of blk.flowers)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glFlower(geo,o);for(const o of blk.reeds)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glReed(geo,o)}
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h)}
   for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
- glHedges(geo);GLV.objs=glUpload(geo,false)}
+ glHedges(geo);GLV.objs=glUpload(geo,false);
+ const lg=new Geo(30000);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}glRoadLamps(lg,lg);
+ if(WD.real)for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh&&(WD.cyber||WD.hash2(i,3,17)<0.7))glHouseLights(lg,h)}
+ else for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++){const h=WD.house(vi,k);if(h.w)glHouseLights(lg,h)}}
+ GLV.lamps=glUpload(lg,false)}
 // ---- vehicles (dynamic): rigid boxes that follow the mesh ----
 const GVC=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];
 function glVehicle(geo,v){const k=v.kind,L=[4.2,7.5,3.8,3.6,1.8][k],Wd=[1.8,2.4,2.0,1.6,0.6][k],Ht=[1.5,3.0,2.4,1.2,1.1][k],c=Math.cos(v.heading),s=Math.sin(v.heading),col=GVC[k],gz=glMeshH(v.x,v.y);

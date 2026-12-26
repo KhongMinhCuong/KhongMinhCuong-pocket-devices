@@ -7,7 +7,7 @@ const char GAME_PAGE[] = R"GAMEPAGE(<!DOCTYPE html><html lang="vi"><head><meta c
 #btn{position:fixed;left:8px;bottom:50px;display:none;flex-wrap:wrap;gap:4px;max-width:min(70vw,560px);background:#0b1520e6;padding:6px;border:1px solid #567;border-radius:8px}#btn.open{display:flex}button{font:inherit;padding:5px 8px;margin:0;background:#234c;color:#dfe;border:1px solid #567;border-radius:6px}#menu{position:fixed;left:8px;bottom:8px;width:36px;height:36px;padding:0;font-size:20px;line-height:1;opacity:.75}#hud{font-size:12px;padding:4px 7px;line-height:1.35}
 #msg{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:34px;color:#f66;text-shadow:0 0 8px #000;display:none}</style></head><body>
 <canvas id="gl"></canvas><canvas id="c"></canvas><div id="hud">Đang kết nối…</div><div id="cred" style="position:fixed;right:6px;top:6px;font-size:10px;opacity:.6;max-width:50vw;text-align:right"></div><div id="bar"><div id="fill"></div><div id="hov"></div></div><div id="hovt">lơ lửng</div><div id="msg">ĐÃ RƠI</div>
-<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: board</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
+<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: board</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="dn" title="Ngày / đêm / tự động (30 phút = 1 ngày game)">Giờ: tự động</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);let ws,S=null,P=null,tS=0,n=0,t0=performance.now(),hz=0;const Q=[],OFFS=[],DELAY=90;   // DELAY is unused now (kept so the test pages that seed Q still load); see Interp
 // INTERP-BEGIN
@@ -91,15 +91,18 @@ document.addEventListener('pointerdown',keepAwake,{passive:true});
 keepAwake();
 let cityShown=-1,cityLoading=false,mapWant=null;   // mapWant: the map index this page asked the board for, until the board confirms it
 // ONE button switches between the two maps. The board is told too, so its flight physics use the same ground.
-const MAPTXT=()=>'Bản đồ: '+(WD.real?'thành phố':'nông thôn');
+const MAPS=['lai_chau','night_city'],MAPNAME={lai_chau:'Lai Châu',night_city:'Night City'};let mapSlug=null;   // the board lists /maps in the same (sorted) order as MAPS
+const MAPTXT=()=>'Bản đồ: '+(WD.real?(MAPNAME[mapSlug]||'thành phố'):'nông thôn');
 $('mw').onclick=async()=>{if(cityLoading)return;
- if(WD.real){setWorld(WD0);mapWant=-1;if(ws&&ws.readyState===1)ws.send('city:rural')}
- else{cityLoading=true;$('mw').textContent='Đang tải…';const ok=await loadCity('lai_chau');cityLoading=false;if(ok){mapWant=0;if(ws&&ws.readyState===1)ws.send('city:lai_chau')}}
+ const next=!WD.real?0:MAPS.indexOf(mapSlug)+1;   // rural -> map 0 -> map 1 ... -> rural
+ if(next<=0&&WD.real||next>=MAPS.length){mapSlug=null;setWorld(WD0);mapWant=-1;if(ws&&ws.readyState===1)ws.send('city:rural')}
+ else{const slug=MAPS[next];cityLoading=true;$('mw').textContent='Đang tải…';const ok=await loadCity(slug);cityLoading=false;if(ok){mapSlug=slug;mapWant=next;if(ws&&ws.readyState===1)ws.send('city:'+slug)}}
  $('mw').textContent=MAPTXT()};
 $('menu').onclick=()=>$('btn').classList.toggle('open');
 // fire a tag round from the page too: tap the screen with a second finger, or press Space / Enter (BOOT on the board does the same)
 addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='Enter'){if(ws&&ws.readyState===1)ws.send('fire');e.preventDefault()}});
 cv.addEventListener('dblclick',()=>{if(ws&&ws.readyState===1)ws.send('fire')});
+$('dn').onclick=dayCycle;
 $('rt').onclick=()=>{if(GLV)setRetro(!RETRO)};
 // Fullscreen hides the browser address bar. Browsers only allow it after a tap, so the first tap on the scene enters it.
 function goFull(){const e=document.documentElement;if(document.fullscreenElement)return;const f=e.requestFullscreen||e.webkitRequestFullscreen;if(f)try{f.call(e)}catch{}}
@@ -230,7 +233,7 @@ function makeRealWorld(P){
  const SG=(P.siteground||[]).map(g=>{const pts=g.p||g.outer;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{...g,x0,x1,y0,y1}});
  const siteAt=(x,y)=>{let r=null;for(const g of SG){if(x<g.x0||x>g.x1||y<g.y0||y>g.y1)continue;if(g.k==='track'){if(pip(x,y,g.outer)&&!pip(x,y,g.inner))r='track'}else if(pip(x,y,g.p))r=g.k}return r};
  const houseNear=(x,y,r)=>{const gx=Math.floor((x+half)/300),gy=Math.floor((y+half)/300);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=bg.get((gx+i)+':'+(gy+j));if(a)for(const k of a){const b=B[k];if(Math.abs(b.x-x)<b.w/2+b.d/2+r&&Math.abs(b.y-y)<b.w/2+b.d/2+r)return true}}return false};
- return{real:true,houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
+ return{real:true,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
   roads,rivers,lakes,buildings:B,houseAt,bld:bg,treerows:P.treerows||[],
   flowerHill:()=>0,valleyDist:(x,y)=>0,onHedge:()=>false,fieldCropAt:(x,y)=>Math.floor(hash2(Math.floor(x/60),Math.floor(y/60),83)*4),
   village:i=>({x:0,y:0,houses:0}),house:()=>({}),VILLAGES:0,pond:()=>({x:0,y:0,r:1}),PONDS:0,VEHICLES:Math.min(10,Math.max(0,RL.length*1)),PAD_R:22,ROAD_HALF,RIVER_HALF:4,PARCEL_X:60,PARCEL_Y:60,ROAD_LIMIT:1e9,
@@ -490,6 +493,31 @@ function drawVehicle(v,z,haze,tsec){const k=v.kind,L=[4.2,7.5,3.8,3.6,1.8][k],Wd
  const sp=v.speed;if(sp>2){for(let i=0;i<4;i++){const age=((tsec*1.7+i*0.25)%1),back=L/2+1+age*7,p=project([v.x-Math.cos(v.heading)*back+Math.sin(v.heading)*(i-1.5)*0.5,v.y-Math.sin(v.heading)*back-Math.cos(v.heading)*(i-1.5)*0.5,z+0.5+age*1.6],cam,cv.width,cv.height);if(p){g.fillStyle=`rgba(196,176,140,${0.22*(1-age)*(1-haze)})`;g.beginPath();g.arc(p[0],p[1],Math.max(1,(1.2+age*2.2)*cv.height*0.9/p[2]),0,7);g.fill()}}}}
 
 // GL-BEGIN (generated by tools/embed_gl.py from tools/gl/*.js; edit those files)
+// ---- Day / night: 30 real minutes = one game day. The clock is the page's own (it restarts at 08:00 when the page opens). Everything the renderer needs for the
+// time of day lives in DAYC: sky gradient (top / middle / horizon), the sun colour x intensity that multiplies every lit surface, and `night` (0 day .. 1 night) for stars and windows.
+const DAY_MS=30*60*1000,T0=8/24;let DAY_OFF=0;   // DAY_OFF: hours added by the +3h button
+let DAY_MODE=localStorage.getItem('daymode')||'auto';   // 'auto' = the 30 min clock, 'day' = fixed noon, 'night' = fixed midnight
+const DAYC={top:[.1,.23,.36],mid:[.43,.63,.78],low:[.56,.72,.84],light:[1,1,1],night:0,hour:8};
+// key times (hour) -> colours; linear blend between neighbours, wrapping at 24
+const DAYK=[ // hour, skyTop, skyMid, horizon, sunColour*intensity
+ [0, [.01,.02,.07],[.03,.05,.14],[.07,.08,.20],[.42,.48,.72]],
+ [4.5,[.02,.03,.10],[.06,.08,.20],[.12,.12,.28],[.44,.50,.74]],
+ [5.8,[.10,.14,.30],[.55,.38,.42],[.95,.55,.35],[.80,.55,.45]],
+ [7.5,[.12,.27,.45],[.45,.65,.82],[.80,.78,.72],[1.0,.92,.82]],
+ [12, [.10,.23,.36],[.43,.63,.78],[.56,.72,.84],[1,1,1]],
+ [16.5,[.11,.24,.38],[.45,.62,.76],[.66,.72,.78],[1.0,.95,.88]],
+ [18.3,[.15,.17,.36],[.68,.42,.40],[1.0,.55,.28],[1.0,.66,.40]],
+ [19.5,[.05,.06,.18],[.22,.17,.32],[.42,.25,.36],[.55,.48,.66]],
+ [21, [.02,.03,.10],[.05,.07,.18],[.10,.11,.25],[.42,.48,.72]],
+ [24, [.01,.02,.07],[.03,.05,.14],[.07,.08,.20],[.42,.48,.72]]];
+function dayUpdate(now){const h=DAY_MODE==='day'?12:DAY_MODE==='night'?0:((((now%DAY_MS)/DAY_MS)+T0)*24+DAY_OFF)%24;DAYC.hour=h;
+ let i=0;while(i<DAYK.length-2&&h>=DAYK[i+1][0])i++;const A=DAYK[i],B=DAYK[i+1],t=(h-A[0])/(B[0]-A[0]),k=t*t*(3-2*t);
+ for(let n=0;n<3;n++){DAYC.top[n]=A[1][n]+(B[1][n]-A[1][n])*k;DAYC.mid[n]=A[2][n]+(B[2][n]-A[2][n])*k;DAYC.low[n]=A[3][n]+(B[3][n]-A[3][n])*k;DAYC.light[n]=A[4][n]+(B[4][n]-A[4][n])*k}
+ const sun=Math.max(0,Math.min(1,(DAYC.light[0]+DAYC.light[1]+DAYC.light[2])/3));DAYC.night=Math.max(0,Math.min(1,(0.74-sun)/0.2))}
+const DAY_LABEL={auto:'Giờ: tự động',day:'Giờ: ban ngày',night:'Giờ: ban đêm'};
+function dayCycle(){DAY_MODE=DAY_MODE==='auto'?'day':DAY_MODE==='day'?'night':'auto';localStorage.setItem('daymode',DAY_MODE)}
+const dayText=()=>{const h=Math.floor(DAYC.hour),m=Math.floor((DAYC.hour-h)*60);return(h<10?'0':'')+h+':'+(m<10?'0':'')+m};
+
 // ===== WebGL renderer (depth buffer). Every surface is a triangle with a depth test, so draw order can never be wrong. =====
 // Source lives in tools/gl/*.js; tools/embed_gl.py splices it into GamePage.h between the GL markers. The 2D canvas stays as an overlay (drone) and as a fallback.
 var GLV=null,GLWHY='';
@@ -510,22 +538,36 @@ void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*u
 fs:`#version 300 es
 precision highp float;
 in vec3 vW;in vec3 vCol;out vec4 o;
-uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;
+uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
 `+GPAL+`
 void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
  float dist=length(vW-uCam),l,fog;vec3 c;
  if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));}else c=vCol;
  if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
  else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
- vec3 col=mix(c*l,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
+ if(uMode==3){o=vec4(mix(uSky,c*(1.35+0.4*uNeon),clamp(uNight*1.4,0.,1.)),1.);if(uRetro==1)o.rgb=retro(o.rgb);return;}   // emissive: lamps, signs, neon
+ // Night keeps a floor of light (uLight never goes black: moon / city glow) so the map stays readable; windows, street lamps and neon are added on top.
+ vec3 lit=c*l*uLight;
+ if(uNight>0.){
+  vec3 sd=floor(vec3(vW.xy*0.4,vW.z*0.3));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
+  float side=1.-smoothstep(0.35,0.7,abs(n.z));
+  if(uMode==2){   // buildings, trees, vehicles: lit windows on walls (a hash of the wall position picks which), warm or cold
+   if(side>0.5&&hsh>0.55)lit+=mix(vec3(1.,.78,.42),vec3(.62,.82,1.),step(0.8,h2))*(0.45+0.5*h2)*uNight;
+   if(uNeon>0.){float nb=step(0.9,hsh)*side;vec3 nc=mix(vec3(1.,.1,.6),vec3(.05,.95,1.),step(0.5,h2));if(h2>0.8)nc=vec3(.7,.2,1.);lit+=nc*nb*1.1*uNight;}}
+  else{   // ground: a pool of light under street lamps every ~22 m along a grid line, a few porch lights on built-up ground
+   vec2 gp=vW.xy/22.;vec2 f=fract(gp)-.5;float lamp=1.-smoothstep(0.,0.3,length(f));float on=step(0.55,hsh);
+   lit+=vec3(1.,.86,.55)*lamp*on*0.5*uNight*(uNeon>0.?0.8:1.);
+   if(uNeon>0.)lit+=vec3(.05,.35,.5)*smoothstep(.2,.5,abs(fract(vW.x/45.)-.5))*0.06*uNight;}}
+ vec3 col=mix(lit,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
  if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
 svs:`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
 sfs:`#version 300 es
-precision highp float;uniform vec2 uHz;out vec4 o;
+precision highp float;uniform vec2 uHz;uniform vec3 uSkyTop;uniform vec3 uSkyMid;uniform vec3 uSkyLow;uniform float uNight;out vec4 o;
 `+GPAL+`
-void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=vec3(26.,59.,92.)/255.,b=vec3(111.,160.,200.)/255.,c=vec3(143.,183.,214.)/255.;
- vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=uSkyTop,b=uSkyMid,c=uSkyLow;
+ vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);
+ if(uNight>0.){vec2 g=floor(gl_FragCoord.xy/3.);float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
 function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
@@ -669,13 +711,33 @@ function glReed(geo,o){const z=glMeshH(o.x,o.y),w=0.05,c=[120,134,70];geo.box([[
 function glBridge(geo,b){const x=b.x,y=b.y,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5,deck=Math.max(glMeshH(x,y-hl),glMeshH(x,y+hl))+0.35;
  geo.quad([x-hw,y-hl,deck],[x+hw,y-hl,deck],[x+hw,y+hl,deck],[x-hw,y+hl,deck],[130,102,70]);geo.quad([x-hw,y-hl,deck-0.4],[x+hw,y-hl,deck-0.4],[x+hw,y+hl,deck-0.4],[x-hw,y+hl,deck-0.4],[96,70,48]);
  for(const sd of[-1,1]){const xx=x+sd*hw;geo.quad([xx,y-hl,deck],[xx,y+hl,deck],[xx,y+hl,deck+0.9],[xx,y-hl,deck+0.9],[96,70,48])}}
+// ---- Night lights. Emissive meshes are drawn in uMode 3 (always lit; the shader ramps them with uNight). Lamps stand along the roads, porch lights on houses, neon signs on the cyber map. ----
+const GLAMP=[255,214,140],GNEON=[[255,40,160],[20,235,255],[180,60,255],[255,120,30]];
+function glLampPost(geo,x,y,hgt,col){const z=glMeshH(x,y),w=0.09;geo.box([[x-w,y-w,z],[x+w,y-w,z],[x+w,y+w,z],[x-w,y+w,z],[x-w,y-w,z+hgt],[x+w,y-w,z+hgt],[x+w,y+w,z+hgt],[x-w,y+w,z+hgt]],[60,60,66]);
+ const r=0.38;geo.box([[x-r,y-r,z+hgt],[x+r,y-r,z+hgt],[x+r,y+r,z+hgt],[x-r,y+r,z+hgt],[x-r,y-r,z+hgt+0.5],[x+r,y-r,z+hgt+0.5],[x+r,y+r,z+hgt+0.5],[x-r,y+r,z+hgt+0.5]],col)}
+function glRoadLamps(lamps,glow){   // every ~26 m along each road, alternating sides
+ const P=glParams(),nh=P.nh,cyber=!!WD.cyber;let n=0;
+ for(const r of WD.roads||[]){const pts=r.p;if(!pts||pts.length<2)continue;let carry=13;for(let i=0;i<pts.length-1;i++){const ax=pts[i][0],ay=pts[i][1],bx=pts[i+1][0],by=pts[i+1][1],L=Math.hypot(bx-ax,by-ay);if(L<1)continue;const dx=(bx-ax)/L,dy=(by-ay)/L;
+   for(let t=carry;t<L;t+=26,carry=t-L+0){const x=ax+dx*t,y=ay+dy*t;if(Math.abs(x)>=nh||Math.abs(y)>=nh)continue;const side=(n++&1)?1:-1,off=(r.w||6)*0.5+1.2,px=x-dy*off*side,py=y+dx*off*side;
+    glLampPost(lamps,px,py,cyber?7.5:6,cyber?GNEON[n%2?1:0]:GLAMP);if(cyber&&n%3===0){const z=glMeshH(px,py)+7.8;glow.quad([px-1.2,py-0.05,z],[px+1.2,py-0.05,z],[px+1.2,py-0.05,z+0.5],[px-1.2,py-0.05,z+0.5],GNEON[(n>>1)&3])}}
+   carry=carry-L>0?carry-L:carry+0}}}   // (the spacing continues across segments)
+function glHouseLights(geo,h){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,glMeshH(h.x,h.y)+w],cyber=!!WD.cyber,fl=Math.max(1,h.lv||2),hh=fl*3.1;
+ const k=WD.hash2(Math.floor(h.x),Math.floor(h.y),41);
+ geo.quad(P(-0.5,-hd-0.12,2.3),P(0.5,-hd-0.12,2.3),P(0.5,-hd-0.12,2.9),P(-0.5,-hd-0.12,2.9),cyber?GNEON[Math.floor(k*4)]:GLAMP);   // porch light by the door
+ if(cyber&&hh>=12){const col=GNEON[Math.floor(k*4)];   // tall towers: a neon band round the top and a vertical sign on the street face
+  for(const [u0,v0,u1,v1] of[[-hw,-hd,hw,-hd],[hw,-hd,hw,hd],[hw,hd,-hw,hd],[-hw,hd,-hw,-hd]]){const a=P(u0,v0,hh-1.4),b=P(u1,v1,hh-1.4),a2=P(u0,v0,hh-0.8),b2=P(u1,v1,hh-0.8);geo.quad(a,b,b2,a2,col)}
+  if(h.w>10)geo.quad(P(-hw*0.25,-hd-0.2,hh*0.35),P(hw*0.25,-hd-0.2,hh*0.35),P(hw*0.25,-hd-0.2,hh*0.8),P(-hw*0.25,-hd-0.2,hh*0.8),GNEON[(Math.floor(k*4)+1)&3])}}
 function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  for(let bx=Math.floor(-nh/BS);bx<=Math.floor(nh/BS);bx++)for(let by=Math.floor(-nh/BS);by<=Math.floor(nh/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glTree(geo,o);for(const o of blk.flowers)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glFlower(geo,o);for(const o of blk.reeds)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glReed(geo,o)}
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h)}
   for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
- glHedges(geo);GLV.objs=glUpload(geo,false)}
+ glHedges(geo);GLV.objs=glUpload(geo,false);
+ const lg=new Geo(30000);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}glRoadLamps(lg,lg);
+ if(WD.real)for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh&&(WD.cyber||WD.hash2(i,3,17)<0.7))glHouseLights(lg,h)}
+ else for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++){const h=WD.house(vi,k);if(h.w)glHouseLights(lg,h)}}
+ GLV.lamps=glUpload(lg,false)}
 // ---- vehicles (dynamic): rigid boxes that follow the mesh ----
 const GVC=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];
 function glVehicle(geo,v){const k=v.kind,L=[4.2,7.5,3.8,3.6,1.8][k],Wd=[1.8,2.4,2.0,1.6,0.6][k],Ht=[1.5,3.0,2.4,1.2,1.1][k],c=Math.cos(v.heading),s=Math.sin(v.heading),col=GVC[k],gz=glMeshH(v.x,v.y);
@@ -696,22 +758,22 @@ function glBuildAtlas(){if(glBig()){GLV.atlas=null;return}const gl=GLV.gl,P=glPa
  if(GLV.tex)gl.deleteTexture(GLV.tex);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,N,N,0,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(gl.TEXTURE_2D);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
  if(GLV.anisoExt)gl.texParameterf(gl.TEXTURE_2D,GLV.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,GLV.aniso);GLV.tex=t;GLV.atlas={x0:Math.floor(-nh/9)*9,y0:Math.floor(-nh/9)*9,N}}
-function glBuildWorld(){if(!GLV)return;glClearTiles();for(const m of['near','far','objs','lin'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
+function glBuildWorld(){if(!GLV)return;glClearTiles();for(const m of['near','far','objs','lin','lamps'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
  glBuildTerrain();if(glBig()){glBuildFar();return}glBuildAtlas();const lg=new Geo(60000);glLinear(lg);GLV.lin=glUpload(lg,false);glBuildObjects()}
-function glRender(d,now,W0,H0){if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;gl.viewport(0,0,W,H);gl.clearColor(0.56,0.72,0.84,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
- const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
+function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
+ const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.uniform3fv(sky.U.uSkyTop,DAYC.top);gl.uniform3fv(sky.U.uSkyMid,DAYC.mid);gl.uniform3fv(sky.U.uSkyLow,DAYC.low);gl.uniform1f(sky.U.uNight,DAYC.night);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
  gl.useProgram(GLV.main.p);const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),f=0.9;   // same camera as the 2D renderer
  gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);gl.uniform4f(U.uRot,cs,sn,CT,ST);
  // screen y = H*CYF - q1/q2*f*H  ->  clip y = (-2*f*q1 ... ) expressed with uProj: x: 2*f*H/W ; clip.y = -2*f*q1/ (1) + (1-2*CYF)*q2
  const aspectX=2*f*H/W,Yoff=1-2*CYF,nr=0.3,fr=14000;   // clip.x = aspectX*rx ; clip.y = 1.8*q1 + Yoff*q2 (see the vertex shader)
- gl.uniform4f(U.uProj,aspectX,Yoff,(fr+nr)/(fr-nr),-2*fr*nr/(fr-nr));gl.uniform3f(U.uSky,143/255,183/255,214/255);gl.uniform1i(U.uRetro,RETRO?1:0);
+ gl.uniform4f(U.uProj,aspectX,Yoff,(fr+nr)/(fr-nr),-2*fr*nr/(fr-nr));gl.uniform3fv(U.uSky,DAYC.low);gl.uniform3fv(U.uLight,DAYC.light);gl.uniform1f(U.uNight,DAYC.night);gl.uniform1f(U.uNeon,WD.cyber?1:0);gl.uniform1i(U.uRetro,RETRO?1:0);
  const a=GLV.atlas;if(a){gl.uniform4f(U.uBox,a.x0,a.y0,1/(a.N*9),1/(a.N*9));gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,GLV.tex);gl.uniform1i(U.uTex,0)}
  if(glBig()){gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(TILE_FAR);gl.polygonOffset(1,1);for(const T of TILES.values())glDraw(T.ground);
   gl.polygonOffset(-1,-1);for(const T of TILES.values())glDraw(T.lin);gl.disable(gl.POLYGON_OFFSET_FILL);gl.uniform1i(U.uMode,2);for(const T of TILES.values())glDraw(T.objs)}
  else{gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(GLV.far);
  gl.uniform1i(U.uMode,0);gl.polygonOffset(1,1);glDraw(GLV.near);
  gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
- gl.uniform1i(U.uMode,2);glDraw(GLV.objs)}
+ gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(GLV.lamps&&DAYC.night>0.02){gl.uniform1i(U.uMode,3);glDraw(GLV.lamps)}}
  const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
  return true}
 
@@ -832,8 +894,8 @@ let pxLastCam=0;
 function clearWorldCaches(){HC.clear();PH.clear();LC.clear();CC.clear();OC.clear();OB.clear();RIB.clear();CL.clear();PR.clear();cellList=null;cellKeyLast='';styleCache.clear()}
 async function loadCity(slug){try{const r=await fetch('/city/'+slug+'.json');if(!r.ok)throw new Error('HTTP '+r.status);const P=await r.json();setWorld(makeRealWorld(P));return true}catch(e){$('hud').textContent='Không tải được bản đồ: '+e.message;return false}}
 function setWorld(w){$('cred').textContent=w.real?w.credit:'';WD=w;terrainRaw=w.terrainHeight;clearWorldCaches();BR.length=0;if(!w.real)findBridges();if(GLV)glBuildWorld()}
-let lastT=0,playT=0;function frame(now){const dtc=Math.min(0.1,(now-lastT)/1000||0.016);lastT=now;const W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
- if(!GLV){const sky=g.createLinearGradient(0,0,0,H*CYF-H*0.9*Math.tan(TILT));sky.addColorStop(0,'#1a3b5c');sky.addColorStop(0.7,'#6fa0c8');sky.addColorStop(1,'#8fb7d6');g.fillStyle=sky;g.fillRect(0,0,W,H);
+let lastT=0,playT=0;function frame(now){{const dn=$('dn');if(dn){const t=DAY_LABEL[DAY_MODE]+(DAY_MODE==='auto'?' '+dayText():'');if(dn.textContent!==t)dn.textContent=t}}const dtc=Math.min(0.1,(now-lastT)/1000||0.016);lastT=now;const W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+ if(!GLV){const sky=g.createLinearGradient(0,0,0,H*CYF-H*0.9*Math.tan(TILT));{const c=a=>'rgb('+a.map(v=>Math.round(v*255)).join(',')+')';dayUpdate(now);sky.addColorStop(0,c(DAYC.top));sky.addColorStop(0.7,c(DAYC.mid));sky.addColorStop(1,c(DAYC.low))}g.fillStyle=sky;g.fillRect(0,0,W,H);
  const hz0=H*CYF-H*0.9*Math.tan(TILT);g.fillStyle='#7a9a7a';g.fillRect(0,Math.max(0,hz0),W,H)}
  const R=IP.sample(now);if(R)playT=R.tt;
  // While this page waits for the board to confirm a map switch, the packets still describe the OTHER map (drone at its old height, often under the new ground): keep drawing the last good frame and do not move the camera.
@@ -931,7 +993,7 @@ let lastT=0,playT=0;function frame(now){const dtc=Math.min(0.1,(now-lastT)/1000|
   // The board is the authority on which map is active, but only when it CHANGES by itself (another phone switched it). While this page waits for its own request
   // to be applied (mapWant), the packets still carry the old map and must be ignored; otherwise they flip the page straight back.
   if(S.cy!==undefined){if(mapWant!==null){if(S.cy===mapWant){mapWant=null;cityShown=S.cy}}
-   else if(S.cy!==cityShown){cityShown=S.cy;if(S.cy<0&&WD.real){setWorld(WD0);$('mw').textContent=MAPTXT()}else if(S.cy>=0&&!WD.real&&!cityLoading){cityLoading=true;loadCity('lai_chau').then(ok=>{cityLoading=false;$('mw').textContent=MAPTXT()})}}}
+   else if(S.cy!==cityShown){cityShown=S.cy;if(S.cy<0&&WD.real){setWorld(WD0);$('mw').textContent=MAPTXT()}else if(S.cy>=0&&!WD.real&&!cityLoading){cityLoading=true;loadCity(MAPS[S.cy]||'lai_chau').then(ok=>{cityLoading=false;mapSlug=MAPS[S.cy]||'lai_chau';$('mw').textContent=MAPTXT()})}}}
   sndUpdate(S);
   $('fill').style.height=(S.t*100)+'%';$('fill').style.background=S.t>(S.hv||0.5)?'#e93':'#4c8';$('hov').style.bottom=((S.hv||0.5)*100)+'%';$('hovt').style.bottom='calc(10px + '+((S.hv||0.5)*46)+'vh)';$('msg').style.display=S.c?'block':'none'}
  requestAnimationFrame(frame)}

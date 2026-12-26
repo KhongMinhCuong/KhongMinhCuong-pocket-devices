@@ -18,22 +18,36 @@ void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*u
 fs:`#version 300 es
 precision highp float;
 in vec3 vW;in vec3 vCol;out vec4 o;
-uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;
+uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
 `+GPAL+`
 void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
  float dist=length(vW-uCam),l,fog;vec3 c;
  if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));}else c=vCol;
  if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
  else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
- vec3 col=mix(c*l,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
+ if(uMode==3){o=vec4(mix(uSky,c*(1.35+0.4*uNeon),clamp(uNight*1.4,0.,1.)),1.);if(uRetro==1)o.rgb=retro(o.rgb);return;}   // emissive: lamps, signs, neon
+ // Night keeps a floor of light (uLight never goes black: moon / city glow) so the map stays readable; windows, street lamps and neon are added on top.
+ vec3 lit=c*l*uLight;
+ if(uNight>0.){
+  vec3 sd=floor(vec3(vW.xy*0.4,vW.z*0.3));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
+  float side=1.-smoothstep(0.35,0.7,abs(n.z));
+  if(uMode==2){   // buildings, trees, vehicles: lit windows on walls (a hash of the wall position picks which), warm or cold
+   if(side>0.5&&hsh>0.55)lit+=mix(vec3(1.,.78,.42),vec3(.62,.82,1.),step(0.8,h2))*(0.45+0.5*h2)*uNight;
+   if(uNeon>0.){float nb=step(0.9,hsh)*side;vec3 nc=mix(vec3(1.,.1,.6),vec3(.05,.95,1.),step(0.5,h2));if(h2>0.8)nc=vec3(.7,.2,1.);lit+=nc*nb*1.1*uNight;}}
+  else{   // ground: a pool of light under street lamps every ~22 m along a grid line, a few porch lights on built-up ground
+   vec2 gp=vW.xy/22.;vec2 f=fract(gp)-.5;float lamp=1.-smoothstep(0.,0.3,length(f));float on=step(0.55,hsh);
+   lit+=vec3(1.,.86,.55)*lamp*on*0.5*uNight*(uNeon>0.?0.8:1.);
+   if(uNeon>0.)lit+=vec3(.05,.35,.5)*smoothstep(.2,.5,abs(fract(vW.x/45.)-.5))*0.06*uNight;}}
+ vec3 col=mix(lit,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
  if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
 svs:`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
 sfs:`#version 300 es
-precision highp float;uniform vec2 uHz;out vec4 o;
+precision highp float;uniform vec2 uHz;uniform vec3 uSkyTop;uniform vec3 uSkyMid;uniform vec3 uSkyLow;uniform float uNight;out vec4 o;
 `+GPAL+`
-void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=vec3(26.,59.,92.)/255.,b=vec3(111.,160.,200.)/255.,c=vec3(143.,183.,214.)/255.;
- vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=uSkyTop,b=uSkyMid,c=uSkyLow;
+ vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);
+ if(uNight>0.){vec2 g=floor(gl_FragCoord.xy/3.);float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
 function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}

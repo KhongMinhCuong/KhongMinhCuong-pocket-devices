@@ -5,7 +5,7 @@
 #include "Flight.h"
 #include "WsPolicy.h"
 #include "Speaker.h"
-#include "CityData.h"
+#include "Maps.h"
 #include <lwip/sockets.h>
 #include <lwip/tcp.h>
 #include "Practice.h"
@@ -97,12 +97,13 @@ void gameTask(void *) {
       if (plusHeld && !wasHeld && gs.drone.crashed && gs.drone.crashTime > 1.0f) resetReq = true;  // PLUS after a crash restarts the flight
       gs.plus = plusHeld; gs.gmode = gesture.mode;
       if (cityReq != -2) {   // switch world (done inside the flight task so the physics never reads a half-switched grid)
-        int cr = cityReq; cityReq = -2; cityNow = cr; droneReset(gs.drone);
-        if (cr >= 0 && cr < CITY_TOTAL) { realGrid().h = CITIES_DATA[cr].h; realGrid().n = CITIES_DATA[cr].grid; realGrid().half = CITIES_DATA[cr].half;
+        int cr = cityReq; cityReq = -2; if (cr >= 0 && !mapLoad(cr)) cr = -1;   // not on FAT / no memory: fall back to the countryside
+        cityNow = cr; droneReset(gs.drone);
+        if (cr >= 0 && cr < cityCount) { realGrid().h = CITIES_DATA[cr].h; realGrid().n = CITIES_DATA[cr].grid; realGrid().half = CITIES_DATA[cr].half;
           gs.drone.pos = {CITIES_DATA[cr].startX, CITIES_DATA[cr].startY, realHeight(CITIES_DATA[cr].startX, CITIES_DATA[cr].startY)}; }
         else realGrid().h = nullptr;
         { obs::Set &S = obs::set();   // buildings of the chosen map are solid; the countryside has none
-          if (cr >= 0 && cr < CITY_TOTAL && CITIES_DATA[cr].nBox > 0) { S.b = (const obs::Box *)CITIES_DATA[cr].box; S.n = CITIES_DATA[cr].nBox; S.cells = CITIES_DATA[cr].cells; S.cell = CITIES_DATA[cr].cell; S.half = CITIES_DATA[cr].half; S.cellStart = CITIES_DATA[cr].cellStart; S.cellItems = CITIES_DATA[cr].cellItems; }
+          if (cr >= 0 && cr < cityCount && CITIES_DATA[cr].nBox > 0) { S.b = (const obs::Box *)CITIES_DATA[cr].box; S.n = CITIES_DATA[cr].nBox; S.cells = CITIES_DATA[cr].cells; S.cell = CITIES_DATA[cr].cell; S.half = CITIES_DATA[cr].half; S.cellStart = CITIES_DATA[cr].cellStart; S.cellItems = CITIES_DATA[cr].cellItems; }
           else { S.b = nullptr; S.n = 0; } }
         pr::resetGame(pgame, millis() | 1); practiceZoneN = 0;
         { const float H = cr >= 0 ? CITIES_DATA[cr].half : 520.0f, f = H * 0.55f; const float zz[6][2] = {{f, f * 0.5f}, {-f, f * 0.8f}, {f * 0.1f, -f}, {-f * 0.7f, -f * 0.6f}, {f * 0.8f, -f * 0.7f}, {-f * 0.2f, f}};
@@ -156,7 +157,7 @@ esp_err_t wsHandler(httpd_req_t *req) {
     else if (!strcmp((char *)buf, "flipRoll")) { gaxes.signRoll = -gaxes.signRoll; axesDirty = true; }
     else if (!strcmp((char *)buf, "flipPitch")) { gaxes.signPitch = -gaxes.signPitch; axesDirty = true; }
     else if (!strcmp((char *)buf, "flipYaw")) { gaxes.signYaw = -gaxes.signYaw; axesDirty = true; }
-    else if (!strncmp((char *)buf, "city:", 5)) { int k = -1; if (strcmp((char *)buf + 5, "rural")) for (int i = 0; i < CITY_TOTAL; ++i) if (!strcmp((char *)buf + 5, CITIES_DATA[i].slug)) k = i; cityReq = k; }
+    else if (!strncmp((char *)buf, "city:", 5)) { int k = -1; if (strcmp((char *)buf + 5, "rural")) for (int i = 0; i < cityCount; ++i) if (!strcmp((char *)buf + 5, CITIES_DATA[i].slug)) k = i; cityReq = k; }
     else if (!strncmp((char *)buf, "cam:", 4)) { float a, b, c2, d2; if (sscanf((char *)buf + 4, "%f,%f,%f,%f", &a, &b, &c2, &d2) == 4) { camX = a; camY = b; camZ = c2; camYaw = d2; camValid = true; } }   // the page's chase camera: x,y,z,yaw
     else if (!strncmp((char *)buf, "unl:", 4)) { dparams.unlimited = buf[4] == '1'; Serial.printf("GAME no angle limit %s\n", dparams.unlimited ? "ON" : "off"); }
     else if (!strcmp((char *)buf, "fire")) fireReq = true;
@@ -213,11 +214,14 @@ esp_err_t gamePageHandler(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
   return httpd_resp_send(req, GAME_PAGE, HTTPD_RESP_USE_STRLEN);
 }
-esp_err_t cityHandler(httpd_req_t *req) {   // GET /city/<slug>.json
+esp_err_t cityHandler(httpd_req_t *req) {   // GET /city/<slug>.json  (gzip file from FAT, sent in chunks)
   const char *u = req->uri + 6; char slug[24] = {}; for (int i = 0; i < 23 && u[i] && u[i] != '.' && u[i] != '?'; ++i) slug[i] = u[i];
-  for (int i = 0; i < CITY_TOTAL; ++i) if (!strcmp(slug, CITIES_DATA[i].slug)) {
+  for (int i = 0; i < cityCount; ++i) if (!strcmp(slug, CITIES_DATA[i].slug)) {
+    File f = FFat.open(String("/maps/") + slug + ".json.gz"); if (!f) break;
     httpd_resp_set_type(req, "application/json"); httpd_resp_set_hdr(req, "Content-Encoding", "gzip"); httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
-    return httpd_resp_send(req, (const char *)CITIES_DATA[i].gz, CITIES_DATA[i].gzLen); }
+    static uint8_t chunk[2048]; size_t n;
+    while ((n = f.read(chunk, sizeof chunk)) > 0) if (httpd_resp_send_chunk(req, (const char *)chunk, n) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, nullptr, 0); }
   return httpd_resp_send_404(req);
 }
 void gameServerStart() {
@@ -243,6 +247,7 @@ void gameStart() {
   if (feedTaskHandle) { vTaskDelete(feedTaskHandle); feedTaskHandle = nullptr; }
   if (micOk) { mic.end(); micOk = false; }
   loadAxes();
+  mapsScan();   // which maps are on the FAT
   speakerStart();
   pr::resetGame(pgame, millis() | 1); { const float f = 520.0f * 0.55f; const float zz[6][2] = {{f, f * 0.5f}, {-f, f * 0.8f}, {f * 0.1f, -f}, {-f * 0.7f, -f * 0.6f}, {f * 0.8f, -f * 0.7f}, {-f * 0.2f, f}}; for (int i = 0; i < 6; ++i) { practiceZones[i][0] = zz[i][0]; practiceZones[i][1] = zz[i][1]; } practiceZoneN = 6; }
   dparams.unlimited = false;   // always off at the start of a game; the page sets it again when it connects

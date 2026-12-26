@@ -29,7 +29,7 @@ struct Synth {
     wasCrashed = m.crashed;
     float aF = 1 - expf(-(float)n / rate / 0.09f), aA = 1 - expf(-(float)n / rate / 0.12f), aW = 1 - expf(-(float)n / rate / 0.25f);
     tf += (tgtF - tf) * aF; amp += (tgtAmp * (m.crashed ? 0 : 1) - amp) * aA; windAmp += (tgtWind - windAmp) * aW; whooshAmp += (tgtWhoosh - whooshAmp) * aW;
-    constexpr float MAX_LEVEL = 0.70f;                   // 100% in the menu = 70% of the earlier full level
+    constexpr float MAX_LEVEL = 0.50f;                   // 100% in the menu = 50% of the earlier full level
     float dt = 1.0f / rate, vol = volume * volume * MAX_LEVEL;   // squared: perceived loudness is roughly logarithmic
     for (int i = 0; i < n; ++i) {
       float s = 0;
