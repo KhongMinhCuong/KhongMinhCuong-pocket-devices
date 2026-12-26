@@ -63,6 +63,7 @@ extern uint32_t lastCrossMs;
 #include "Clock.h"
 #include "GameLink.h"
 #include "GamePage.h"
+#include "OtaUpdate.h"
 #include "Menu.h"
 struct Bounds { float left, right, top, bottom; };
 Bounds swimBounds(int i, float x, float y) {

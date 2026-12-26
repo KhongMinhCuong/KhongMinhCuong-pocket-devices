@@ -6,7 +6,15 @@
 bool menuOpen = false; volatile bool evBootTapField = false;
 int menuSel = 0;
 uint32_t menuIdleAt = 0;
-constexpr int MENU_ITEMS = 10;
+enum MenuId : uint8_t { MI_WIFI, MI_LIGHT, MI_MODE, MI_HEART, MI_MIC, MI_VOL, MI_DRONE, MI_COMPASS, MI_FIELD, MI_UPDATE, MI_EXIT };
+// Items that only mean something in one app (hearts, mic, fish transfer mode) are listed only while that app is on screen.
+int menuItems(uint8_t *ids) {
+  int n = 0; const bool tank = appMode == MODE_AQUARIUM;
+  ids[n++] = MI_WIFI; ids[n++] = MI_LIGHT;
+  if (tank) { ids[n++] = MI_MODE; ids[n++] = MI_HEART; ids[n++] = MI_MIC; }
+  ids[n++] = MI_VOL; ids[n++] = MI_DRONE; ids[n++] = MI_COMPASS; ids[n++] = MI_FIELD; ids[n++] = MI_UPDATE; ids[n++] = MI_EXIT;
+  return n;
+}
 const uint8_t BRIGHT_LEVELS[4] = {25, 50, 75, 100};
 
 void applyBrightness() { ledcWrite(LCD_BL, (uint32_t)brightness * 255 / 100); }
@@ -27,17 +35,19 @@ void wifiOff() {
 bool wifiIsOn() { return networkReady || networkWanted; }
 
 void menuSelect() {
-  switch (menuSel) {
-    case 0: if (wifiIsOn()) wifiOff(); else { preferences.putBool("wifiEnabled", true); networkWanted = true; } break;
-    case 1: { int i = 0; while (i < 4 && BRIGHT_LEVELS[i] <= brightness) ++i; brightness = BRIGHT_LEVELS[i % 4];
+  uint8_t ids[MI_EXIT + 1]; int n = menuItems(ids); if (menuSel >= n) menuSel = 0;
+  switch (ids[menuSel]) {
+    case MI_WIFI: if (wifiIsOn()) wifiOff(); else { preferences.putBool("wifiEnabled", true); networkWanted = true; } break;
+    case MI_LIGHT: { int i = 0; while (i < 4 && BRIGHT_LEVELS[i] <= brightness) ++i; brightness = BRIGHT_LEVELS[i % 4];
               preferences.putUChar("bright", brightness); applyBrightness(); } break;
-    case 2: transferMode = (transferMode + 1) % 3; preferences.putUChar("tmode", transferMode); break;
-    case 3: heartsOn = !heartsOn; preferences.putBool("hearts", heartsOn); break;
-    case 4: micEnabled = !micEnabled; preferences.putBool("micOn", micEnabled); break;
-    case 5: soundVolume = soundVolume >= 100 ? 0 : (uint8_t)(soundVolume + 20 > 100 ? 100 : soundVolume + 20); saveSound(); break;
-    case 6: menuOpen = false; if (appMode == MODE_GAME) gameStop(); else if (appMode == MODE_COMPASS) compassStop(); else if (appMode == MODE_FIELD) fieldStop(); else gameStart(); return;
-    case 7: menuOpen = false; if (appMode == MODE_COMPASS) compassStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_FIELD) fieldStop(); compassStart(); } return;
-    case 8: menuOpen = false; if (appMode == MODE_FIELD) fieldStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_COMPASS) compassStop(); fieldStart(); } return;
+    case MI_MODE: transferMode = (transferMode + 1) % 3; preferences.putUChar("tmode", transferMode); break;
+    case MI_HEART: heartsOn = !heartsOn; preferences.putBool("hearts", heartsOn); break;
+    case MI_MIC: micEnabled = !micEnabled; preferences.putBool("micOn", micEnabled); break;
+    case MI_VOL: soundVolume = soundVolume >= 100 ? 0 : (uint8_t)(soundVolume + 20 > 100 ? 100 : soundVolume + 20); saveSound(); break;
+    case MI_DRONE: menuOpen = false; if (appMode == MODE_GAME) gameStop(); else if (appMode == MODE_COMPASS) compassStop(); else if (appMode == MODE_FIELD) fieldStop(); else gameStart(); return;
+    case MI_COMPASS: menuOpen = false; if (appMode == MODE_COMPASS) compassStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_FIELD) fieldStop(); compassStart(); } return;
+    case MI_FIELD: menuOpen = false; if (appMode == MODE_FIELD) fieldStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_COMPASS) compassStop(); fieldStart(); } return;
+    case MI_UPDATE: menuOpen = false; otaUpdate(); return;
     default: menuOpen = false;
   }
 }
@@ -80,7 +90,7 @@ void menuTick(uint32_t now) {
   bool tap = evBootTap, lng = evBootLong, pd = evPlusDown, pu = evPlusUp;
   evBootTap = evBootLong = evPlusDown = evPlusUp = false;
   if (lng) { menuOpen = !menuOpen; menuSel = 0; menuIdleAt = now; }          // hold BOOT toggles the menu
-  else if (tap && menuOpen) { menuSel = (menuSel + 1) % MENU_ITEMS; menuIdleAt = now; }
+  else if (tap && menuOpen) { { uint8_t ids[MI_EXIT + 1]; menuSel = (menuSel + 1) % menuItems(ids); } menuIdleAt = now; }
   else if (tap && appMode == MODE_FIELD) evBootTapField = true;   // clear the max / min readings
   else if (tap && appMode == MODE_COMPASS) { magMapIdx = (magMapIdx + 1) & 15; magSave(); }   // cycle the module mounting until the needle matches a phone compass
   else if (tap && appMode == MODE_GAME) fireReq = true;                      // in the game a BOOT tap fires a tag round (the menu is closed)
@@ -98,22 +108,26 @@ void drawMenu() {
   canvas.drawRoundRect(14, 10, 212, 220, 8, rgb(120, 190, 200));
   canvas.setTextSize(2);
   canvas.setTextColor(rgb(226, 217, 139)); canvas.setCursor(78, 16); canvas.print("SETTINGS");
-  char l[MENU_ITEMS][24];
-  snprintf(l[0], 24, "WiFi: %s", networkReady ? "ON" : networkWanted ? "..." : "OFF");
-  snprintf(l[1], 24, "Light: %d%%", brightness);
-  snprintf(l[2], 24, "Mode: %s", transferMode == 0 ? "Free" : transferMode == 1 ? "No cross" : "Manual");
-  snprintf(l[3], 24, "Hearts: %s", heartsOn ? "ON" : "OFF");
-  snprintf(l[4], 24, "Mic: %s", micEnabled ? "ON" : "OFF");
-  snprintf(l[5], 24, "Volume: %d%%", soundVolume);
-  snprintf(l[6], 24, appMode == MODE_AQUARIUM ? "Play: Drone" : "Back: Aquarium");
-  snprintf(l[7], 24, appMode == MODE_COMPASS ? "Compass: stop" : "Compass test");
-  snprintf(l[8], 24, appMode == MODE_FIELD ? "Field meter: stop" : "Field meter");
-  snprintf(l[9], 24, "Exit");
-  for (int i = 0; i < MENU_ITEMS; ++i) {
-    int y = 34 + i * 18;
-    if (i == menuSel) canvas.fillRect(22, y - 3, 196, 17, rgb(60, 120, 130));
+  uint8_t ids[MI_EXIT + 1]; const int n = menuItems(ids);
+  for (int i = 0; i < n; ++i) {
+    char l[24];
+    switch (ids[i]) {
+      case MI_WIFI: snprintf(l, 24, "WiFi: %s", networkReady ? "ON" : networkWanted ? "..." : "OFF"); break;
+      case MI_LIGHT: snprintf(l, 24, "Light: %d%%", brightness); break;
+      case MI_MODE: snprintf(l, 24, "Mode: %s", transferMode == 0 ? "Free" : transferMode == 1 ? "No cross" : "Manual"); break;
+      case MI_HEART: snprintf(l, 24, "Hearts: %s", heartsOn ? "ON" : "OFF"); break;
+      case MI_MIC: snprintf(l, 24, "Mic: %s", micEnabled ? "ON" : "OFF"); break;
+      case MI_VOL: snprintf(l, 24, "Volume: %d%%", soundVolume); break;
+      case MI_DRONE: snprintf(l, 24, appMode == MODE_AQUARIUM ? "Play: Drone" : "Back: Aquarium"); break;
+      case MI_COMPASS: snprintf(l, 24, appMode == MODE_COMPASS ? "Compass: stop" : "Compass test"); break;
+      case MI_FIELD: snprintf(l, 24, appMode == MODE_FIELD ? "Field meter: stop" : "Field meter"); break;
+      case MI_UPDATE: snprintf(l, 24, "Update FW"); break;
+      default: snprintf(l, 24, "Exit");
+    }
+    int y = 33 + i * 16;
+    if (i == menuSel) canvas.fillRect(22, y - 3, 196, 15, rgb(60, 120, 130));
     canvas.setTextColor(i == menuSel ? ST77XX_WHITE : rgb(150, 190, 195));
-    canvas.setCursor(32, y + 2); canvas.print(l[i]);
+    canvas.setCursor(32, y); canvas.print(l);
   }
   canvas.setTextSize(1); canvas.setTextColor(rgb(120, 150, 155));
   canvas.setCursor(34, 216); canvas.print("BOOT: next   PLUS: change");
