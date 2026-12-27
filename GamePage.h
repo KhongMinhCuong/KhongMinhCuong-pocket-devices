@@ -588,26 +588,39 @@ function glProps(ob,glow,inT){if(!WD.props||!WD.props.length)return;
 // It is re-rendered only now and then (the sun barely moves; the box is snapped to texels so shadows do not crawl), so the per-frame cost is one texture lookup per pixel. ----
 const SH_N=2048,SH_R=240,SH_D=900;
 const v3x=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],v3n=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]},v3d=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-function glShadowInit(){const gl=GLV.gl;GLV.sh={ok:false,tex:null,fb:null,M:new Float32Array(16),c:[1e9,1e9],sun:[0,0,1],t:0,dirty:true};const S=GLV.sh;
- try{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,SH_N,SH_N,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL);S.tex=t;
-  const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0);gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
-  S.ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;S.fb=fb;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0)}
+function glShadowMake(gl,unit){const t=gl.createTexture();gl.activeTexture(unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,SH_N,SH_N,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0);gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+ const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;gl.bindFramebuffer(gl.FRAMEBUFFER,null);return{tex:t,fb,ok}}
+function glShadowInit(){const gl=GLV.gl;GLV.sh={ok:false,tex:null,fb:null,M:new Float32Array(16),c:[1e9,1e9],sun:[0,0,1],t:0,dirty:true,queue:null};const S=GLV.sh;
+ try{const A=glShadowMake(gl,gl.TEXTURE1),B=glShadowMake(gl,gl.TEXTURE1);gl.activeTexture(gl.TEXTURE0);S.show=A;S.build=B;S.ok=A.ok&&B.ok;S.tex=A.tex}
  catch(e){S.ok=false;console.log('shadow map unavailable',e)}
  if(!S.tex){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,1,1,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);S.tex=t;gl.activeTexture(gl.TEXTURE0)}}
 function glShadowUpdate(d,now){const gl=GLV.gl;if(!GLV.sh)glShadowInit();const S=GLV.sh;if(!S.ok)return;
  const sun=DAYC.sun,hd=cam.yaw+Math.PI/2,cw=[d[0]+Math.cos(hd)*70,d[1]+Math.sin(hd)*70,d[2]];
- const moved=Math.hypot(cw[0]-S.c[0],cw[1]-S.c[1])>35,turned=v3d(sun,S.sun)<Math.cos(0.0105),stale=S.dirty&&now-S.t>250;
- if(!(moved||turned||stale))return;S.t=now;S.dirty=false;S.sun=sun.slice();S.c=[cw[0],cw[1]];
- const f=[-sun[0],-sun[1],-sun[2]],r=v3n(v3x(f,Math.abs(f[2])>0.95?[1,0,0]:[0,0,1])),u=v3x(r,f),ts=2*SH_R/SH_N;
- const cx=Math.round(v3d(r,cw)/ts)*ts,cy=Math.round(v3d(u,cw)/ts)*ts,cz=v3d(f,cw),M=S.M;   // the box centre is snapped to whole texels: shadows stay put while the box slides
- M[0]=r[0]/SH_R;M[1]=u[0]/SH_R;M[2]=f[0]/SH_D;M[3]=0;M[4]=r[1]/SH_R;M[5]=u[1]/SH_R;M[6]=f[1]/SH_D;M[7]=0;M[8]=r[2]/SH_R;M[9]=u[2]/SH_R;M[10]=f[2]/SH_D;M[11]=0;M[12]=-cx/SH_R;M[13]=-cy/SH_R;M[14]=-cz/SH_D;M[15]=1;
- gl.bindFramebuffer(gl.FRAMEBUFFER,S.fb);gl.viewport(0,0,SH_N,SH_N);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);gl.colorMask(false,false,false,false);
- gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,3);gl.useProgram(GLV.dp.p);gl.uniformMatrix4fv(GLV.dp.U.uLP,false,M);
- if(glBig()){glDraw(TILE_FAR);for(const T of TILES.values()){if(Math.hypot((T.i+0.5)*TILE-cw[0],(T.j+0.5)*TILE-cw[1])<900){glDraw(T.ground);glDraw(T.objs)}}}
- else{glDraw(GLV.far);glDraw(GLV.near);glDraw(GLV.objs)}
- gl.disable(gl.POLYGON_OFFSET_FILL);gl.colorMask(true,true,true,true);gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
+ // The map is rebuilt in SLICES, not all at once: a full redraw of every tile in 900 m in one frame was the stutter. Now:
+ //  - when the sun turned a little or the view moved 35 m, the light matrix is recomputed and a rebuild is STARTED: it clears the depth image once and queues the pieces to draw
+ //  - then ONE piece (the far ground, or one 400 m tile) is drawn per frame, nearest first, so a whole map takes 5..12 frames instead of one very long frame
+ const moved=Math.hypot(cw[0]-S.c[0],cw[1]-S.c[1])>35,turned=v3d(sun,S.sun)<Math.cos(0.0105);
+ if((moved||turned||(S.dirty&&now-S.t>250))&&!S.queue){   // start a rebuild only when the last one is finished
+  S.t=now;S.dirty=false;S.sun=sun.slice();S.c=[cw[0],cw[1]];
+  const f=[-sun[0],-sun[1],-sun[2]],r=v3n(v3x(f,Math.abs(f[2])>0.95?[1,0,0]:[0,0,1])),u=v3x(r,f),ts=2*SH_R/SH_N;
+  const cx=Math.round(v3d(r,cw)/ts)*ts,cy=Math.round(v3d(u,cw)/ts)*ts,cz=v3d(f,cw),M=S.nextM||(S.nextM=new Float32Array(16));
+  M[0]=r[0]/SH_R;M[1]=u[0]/SH_R;M[2]=f[0]/SH_D;M[3]=0;M[4]=r[1]/SH_R;M[5]=u[1]/SH_R;M[6]=f[1]/SH_D;M[7]=0;M[8]=r[2]/SH_R;M[9]=u[2]/SH_R;M[10]=f[2]/SH_D;M[11]=0;M[12]=-cx/SH_R;M[13]=-cy/SH_R;M[14]=-cz/SH_D;M[15]=1;
+  const q=[];if(glBig()){if(TILE_FAR)q.push([0,TILE_FAR]);const T2=[];for(const T of TILES.values()){const dd=Math.hypot((T.i+0.5)*TILE-cw[0],(T.j+0.5)*TILE-cw[1]);if(dd<700)T2.push([dd,T])}T2.sort((a,b)=>a[0]-b[0]);for(const [dd,T] of T2){q.push([dd,T.ground]);q.push([dd,T.objs])}}
+  else{q.push([0,GLV.far]);q.push([1,GLV.near]);q.push([2,GLV.objs])}
+  S.queue=q;S.qi=0;S.fresh=true}
+ if(!S.queue)return;
+ // draw a slice: one mesh per frame, except the first slice of a rebuild which also clears the image. The matrix used for the lookups in the main pass only changes when the rebuild is DONE
+ // (S.M) so the picture never mixes two different light matrices.
+ const n=Math.min(S.queue.length-S.qi,glBig()?2:3);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,S.build.fb);gl.viewport(0,0,SH_N,SH_N);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);
+ if(S.fresh){gl.clear(gl.DEPTH_BUFFER_BIT);S.fresh=false}
+ gl.colorMask(false,false,false,false);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,3);gl.useProgram(GLV.dp.p);gl.uniformMatrix4fv(GLV.dp.U.uLP,false,S.nextM);
+ for(let k=0;k<n;k++)glDraw(S.queue[S.qi+k][1]);S.qi+=n;
+ gl.disable(gl.POLYGON_OFFSET_FILL);gl.colorMask(true,true,true,true);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ if(S.qi>=S.queue.length){const t=S.show;S.show=S.build;S.build=t;S.tex=S.show.tex;S.M.set(S.nextM);S.queue=null;S.ready=true}}   // swap: the finished image is shown, the old one is rebuilt next time   // finished: from the next frame the main pass looks shadows up with the new matrix
 
 // ===== WebGL renderer (depth buffer). Every surface is a triangle with a depth test, so draw order can never be wrong. =====
 // Source lives in tools/gl/*.js; tools/embed_gl.py splices it into GamePage.h between the GL markers. The 2D canvas stays as an overlay (drone) and as a fallback.
@@ -961,7 +974,7 @@ function glBuildWorld(){if(!GLV)return;if(GLV.sh)GLV.sh.dirty=true;glClearTiles(
 function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;glShadowUpdate(d,now);gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
  const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.uniform3fv(sky.U.uSkyTop,DAYC.top);gl.uniform3fv(sky.U.uSkyMid,DAYC.mid);gl.uniform3fv(sky.U.uSkyLow,DAYC.low);gl.uniform1f(sky.U.uNight,DAYC.night);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
  gl.useProgram(GLV.main.p);const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),f=0.9;   // same camera as the 2D renderer
- gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);{const S=GLV.sh;gl.uniformMatrix4fv(U.uLP,false,S?S.M:new Float32Array(16));gl.uniform3fv(U.uSun,DAYC.sun);gl.uniform1f(U.uShAmt,DAYC.shAmt);gl.uniform1f(U.uShTs,2*SH_R/SH_N);gl.uniform1f(U.uShOn,S&&S.ok?1:0);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,S?S.tex:null);gl.uniform1i(U.uSh,1);gl.activeTexture(gl.TEXTURE0)}gl.uniform4f(U.uRot,cs,sn,CT,ST);
+ gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);{const S=GLV.sh;gl.uniformMatrix4fv(U.uLP,false,S?S.M:new Float32Array(16));gl.uniform3fv(U.uSun,DAYC.sun);gl.uniform1f(U.uShAmt,DAYC.shAmt);gl.uniform1f(U.uShTs,2*SH_R/SH_N);gl.uniform1f(U.uShOn,S&&S.ok&&S.ready?1:0);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,S?S.tex:null);gl.uniform1i(U.uSh,1);gl.activeTexture(gl.TEXTURE0)}gl.uniform4f(U.uRot,cs,sn,CT,ST);
  // screen y = H*CYF - q1/q2*f*H  ->  clip y = (-2*f*q1 ... ) expressed with uProj: x: 2*f*H/W ; clip.y = -2*f*q1/ (1) + (1-2*CYF)*q2
  const aspectX=2*f*H/W,Yoff=1-2*CYF,nr=0.3,fr=14000;   // clip.x = aspectX*rx ; clip.y = 1.8*q1 + Yoff*q2 (see the vertex shader)
  gl.uniform4f(U.uProj,aspectX,Yoff,(fr+nr)/(fr-nr),-2*fr*nr/(fr-nr));gl.uniform3fv(U.uSky,DAYC.low);gl.uniform3fv(U.uLight,DAYC.light);gl.uniform1f(U.uNight,DAYC.night);gl.uniform1f(U.uNeon,WD.cyber?1:0);gl.uniform1i(U.uRetro,RETRO?1:0);
