@@ -9,16 +9,17 @@ const GPUB={civic:[[218,210,190],[150,80,60]],museum:[[214,196,160],[140,76,56]]
 const GROW=[[222,210,186],[206,176,150],[196,206,196],[226,196,160],[210,214,222]];   // tube-house facades: cream, salmon, pale green, ochre, pale blue
 // Cyberpunk towers (map theme 'cyber'): dark glass and steel, a wider podium, a stepped glass crown. Heights come from the pack (h.top, metres); the box footprint is the physics box.
 const GCY=[[38,30,64],[28,40,70],[62,30,58],[30,60,74],[50,36,80],[30,38,68],[70,36,62]],GCYG=[[90,170,230],[190,110,230],[80,220,210]];
+const GLOW_BUDGET={lite:false};   // set by the tile builder: when a tile holds many tall towers, their glass bands are made 3x sparser
 function glCyberTower(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],T=Math.max(6,h.top||h.lv*3.2),k=Math.floor(h.wall*5)%5,wall=GCY[k],edge=[wall[0]*0.55,wall[1]*0.55,wall[2]*0.55];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
   geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.8));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.85));geo.quad(A2,B2,C2,D2,roof||edge)};
- const pod=Math.min(T*0.12,9);box(-hw*1.06,hw*1.06,-hd*1.06,hd*1.06,-1.5,pod,gsc(wall,1.25),edge);                  // podium
- const t1=T*(T>90?0.72:1);box(-hw,hw,-hd,hd,pod-0.2,t1,wall,T>90?edge:[wall[0]*0.7,wall[1]*0.7,wall[2]*0.7]);       // shaft
- if(T>90){box(-hw*0.72,hw*0.72,-hd*0.72,hd*0.72,t1,T*0.9,gsc(wall,1.1),edge);box(-hw*0.4,hw*0.4,-hd*0.4,hd*0.4,T*0.9,T,gsc(wall,1.3),edge)}  // stepped crown
+ const pod=Math.min(T*0.12,9);if(T<=60)box(-hw*1.06,hw*1.06,-hd*1.06,hd*1.06,-1.5,pod,gsc(wall,1.25),edge);                  // podium
+ const t1=T*(T>200?0.72:1);box(-hw,hw,-hd,hd,pod-0.2,t1,wall,T>90?edge:[wall[0]*0.7,wall[1]*0.7,wall[2]*0.7]);       // shaft
+ if(T>200){box(-hw*0.72,hw*0.72,-hd*0.72,hd*0.72,t1,T*0.9,gsc(wall,1.1),edge);box(-hw*0.4,hw*0.4,-hd*0.4,hd*0.4,T*0.9,T,gsc(wall,1.3),edge)}else if(T>90){box(-hw*0.7,hw*0.7,-hd*0.7,hd*0.7,t1,T,gsc(wall,1.15),edge)}  // stepped crown
  // glass bands on all four faces: horizontal strips every 3.4 m, painted slightly off the wall (they carry the window glow at night through the shader)
- if(ad&&T>50&&Math.max(h.w,h.d)>11&&WD.hash2(Math.floor(h.x),Math.floor(h.y),67)<0.6){glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4),t1,pod);if(h.d>20&&WD.hash2(Math.floor(h.x),Math.floor(h.y),79)<0.4)glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4)+2,t1,pod)}
- const g=GCYG[k%3],rows=Math.min(60,Math.floor((t1-pod)/3.4));for(let r=0;r<rows;r++){const w0=pod+1.0+r*3.4,w1=w0+1.6;for(const [u0,v0,u1,v1,nu,nv] of[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]]){
+ if(ad&&T>50&&Math.max(h.w,h.d)>11&&WD.hash2(Math.floor(h.x),Math.floor(h.y),67)<0.4){glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4),t1,pod);if(h.d>20&&WD.hash2(Math.floor(h.x),Math.floor(h.y),79)<0.4)glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4)+2,t1,pod)}
+ const g=GCYG[k%3],rows=GLOW_BUDGET.lite?Math.min(6,Math.floor((t1-pod)/22)):Math.min(14,Math.floor((t1-pod)/10));const bandH=GLOW_BUDGET.lite?22:10;for(let r=0;r<rows;r++){const w0=pod+1.0+r*bandH,w1=w0+3.6; /* one band per 2 floors (6.8 m), at most 24 bands: a 300 m tower used to get 60 bands */for(const [u0,v0,u1,v1,nu,nv] of[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]]){
    const o=0.06;geo.quad(P(u0*0.92+nu*o,v0*0.92+nv*o+(nv?nv*o:0),w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w1),P(u0*0.92+nu*o,v0*0.92+nv*o,w1),g)}}}
 function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,ty=h.ty===undefined?-1:h.ty;
  let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
@@ -88,7 +89,7 @@ const GLAMP=[255,214,140],GNEON=[[255,40,160],[20,235,255],[180,60,255],[255,120
 // cells (x,y -> mean height); each cell becomes one flat square, with a thin edge where there is no neighbour (the rail) and a pier below every ~10th cell that has open water under it.
 function glBridges(ob,inT){if(WD.sea==null)return;const cy=!!WD.cyber,C=4,deck=cy?[74,62,108]:[124,120,112],rail=cy?[150,84,176]:[150,146,138],pier=cy?[40,36,64]:[100,96,90],over=(x,y)=>WD.overSea(x,y);
  const cells=new Map(),key=(i,j)=>i*100003+j;
- for(const r of WD.roads){if(!r.z)continue;const pts=densify(r.p,1.5);for(let n=0;n<pts.length;n++){const q=pts[n];if(inT&&!inT(q[0],q[1]))continue;if(!over(q[0],q[1]))continue;
+ for(const r of (inT?glRoadsNear(inT.x0,inT.y0,inT.x1,inT.y1):WD.roads)){if(!r.z)continue;const pts=densify(r.p,1.5);for(let n=0;n<pts.length;n++){const q=pts[n];if(inT&&!inT(q[0],q[1]))continue;if(!over(q[0],q[1]))continue;
    const k=Math.min(r.p.length-1.001,n/Math.max(1,pts.length-1)*(r.p.length-1)),i0=Math.floor(k),f=k-i0,z=r.z[i0]*(1-f)+r.z[i0+1]*f,hw=Math.max(3,r.w*0.5);
    for(let dx=-hw;dx<=hw;dx+=C/2)for(let dy=-hw;dy<=hw;dy+=C/2){const ci=Math.floor((q[0]+dx)/C),cj=Math.floor((q[1]+dy)/C),kk=key(ci,cj),c=cells.get(kk);if(c){c.s+=z;c.n++}else cells.set(kk,{i:ci,j:cj,s:z,n:1})}}}
  for(const c of cells.values()){c.z=c.s/c.n}
@@ -117,9 +118,9 @@ function glBillboard(ob,ad,h,faceIdx,T,pod){const c=Math.cos(h.rot),s=Math.sin(h
  if(w<10||w0+hh>T*0.95)return;
  const o=0.55,p=(a,z,off)=>P(mu+ru*a+f[4]*off,mv+rv*a+f[5]*off,z),fr=0.6;   // o: the picture stands 0.55 m proud of the wall, in front of the glass bands (which are at 0.06 m)
  ob.quad(p(-w/2-fr,w0-fr,o*0.5),p(w/2+fr,w0-fr,o*0.5),p(w/2+fr,w0+hh+fr,o*0.5),p(-w/2-fr,w0+hh+fr,o*0.5),[16,14,28]);   // dark frame slab
- const id=Math.floor(WD.hash2(Math.floor(h.x*3),Math.floor(h.y*3),89)*AD_N)%AD_N,img=AD_PIX[id],GX=32,GY=16;   // 32 x 16 blocks of the 64x32 picture
- for(let j=0;j<GY;j++)for(let i=0;i<GX;i++){const col=img[j*GX+i];if(col[0]+col[1]+col[2]<24)continue;   // dark blocks stay the frame colour: fewer triangles
-  const a0=-w/2+w*i/GX,a1=-w/2+w*(i+1)/GX,z1=w0+hh*(1-j/GY),z0=w0+hh*(1-(j+1)/GY);ad.quad(p(a0,z0,o),p(a1,z0,o),p(a1,z1,o),p(a0,z1,o),col)}}
+ const id=Math.floor(WD.hash2(Math.floor(h.x*3),Math.floor(h.y*3),89)*AD_N)%AD_N,img=AD_PIX[id],GX=16,GY=8,SK=2;   // SK: take every 2nd block in x and y (8x4 = 32 quads per panel)   // 16 x 8 blocks (every 2x2 of the 32x16 baked picture are averaged): a quarter of the triangles of the old 32x16 grid
+ for(let j=0;j<GY;j+=SK)for(let i=0;i<GX;i+=SK){const q0=img[(j*2)*32+i*2],q1=img[(j*2)*32+i*2+1],q2=img[(j*2+1)*32+i*2],q3=img[(j*2+1)*32+i*2+1],col=[(q0[0]+q1[0]+q2[0]+q3[0])>>2,(q0[1]+q1[1]+q2[1]+q3[1])>>2,(q0[2]+q1[2]+q2[2]+q3[2])>>2];if(col[0]+col[1]+col[2]<24)continue;   // dark blocks stay the frame colour: fewer triangles
+  const a0=-w/2+w*i/GX,a1=-w/2+w*(i+SK)/GX,z1=w0+hh*(1-j/GY),z0=w0+hh*(1-(j+SK)/GY);ad.quad(p(a0,z0,o),p(a1,z0,o),p(a1,z1,o),p(a0,z1,o),col)}}
 function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0.14,pole=[70,72,80],arm=1.6,ax=x+dirx*arm,ay=y+diry*arm,hw=0.3;
  glBox3(ob,x-w,y-w,z-0.2,x+w,y+w,z+H,pole);                                                                 // pole
  glBox3(ob,x-w,y-w,z+H-0.1,x-w+dirx*arm+w*2*Math.abs(diry),y-w+diry*arm+w*2*Math.abs(dirx),z+H+0.12,pole);   // arm over the road
@@ -127,11 +128,11 @@ function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0
  glBox3(glow,ax-0.1,ay-0.1,z+H-0.16,ax+0.1,ay+0.1,z+H-0.08,GLAMP);                                            // a tiny soft-yellow bulb under the housing
  // The light on the ground: soft yellow, ADDED to whatever is below (road, verge, grass), so it lights the road itself. It sits 0.5 m above the terrain: above the road ribbons (0.10 .. 0.26 m),
  // below the drone. 3 rings, bright in the middle, fading to nothing at the edge.
- const R=10,rings=[[0,0.3,[70,56,26]],[0.3,0.65,[38,30,14]],[0.65,1,[14,11,5]]];
- for(const [r0,r1,col] of rings){for(let i=0;i<14;i++){const a0=i/14*6.2832,a1=(i+1)/14*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
+ const R=10,rings=[[0,0.45,[64,50,22]],[0.45,1,[22,17,8]]];
+ for(const [r0,r1,col] of rings){for(let i=0;i<10;i++){const a0=i/10*6.2832,a1=(i+1)/10*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
    if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}}
 const GLAMPS=new Map();let GLAMPS_WD=null;
-function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<20)return false}
+function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<(WD.cyber?34:20))return false}
  const k=cx*100003+cy;let a=GLAMPS.get(k);if(!a){a=[];GLAMPS.set(k,a)}a.push([x,y]);return true}
 function glRoadLamps(ob,glow,pool,inT){GLAMPS.clear();   // one build = one memory (a rebuilt tile must place its lamps again)   // every ~28 m along each road, alternating sides; only where the road is wide enough to be a street
  const P=glParams(),nh=P.nh,cyber=!!WD.cyber;let n=0;

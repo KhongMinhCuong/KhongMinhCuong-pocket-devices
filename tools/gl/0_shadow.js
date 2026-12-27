@@ -11,7 +11,9 @@ function glShadowInit(){const gl=GLV.gl;GLV.sh={ok:false,tex:null,fb:null,M:new 
  try{const A=glShadowMake(gl,gl.TEXTURE1),B=glShadowMake(gl,gl.TEXTURE1);gl.activeTexture(gl.TEXTURE0);S.show=A;S.build=B;S.ok=A.ok&&B.ok;S.tex=A.tex}
  catch(e){S.ok=false;console.log('shadow map unavailable',e)}
  if(!S.tex){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,1,1,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);S.tex=t;gl.activeTexture(gl.TEXTURE0)}}
-function glShadowUpdate(d,now){const gl=GLV.gl;if(!GLV.sh)glShadowInit();const S=GLV.sh;if(!S.ok)return;
+let FPS_EMA=60,FPS_LAST=0,SH_PAUSE=false;
+function glFpsTick(now){if(FPS_LAST){const dt=now-FPS_LAST;if(dt>0&&dt<1000)FPS_EMA+= (1000/dt-FPS_EMA)*0.05}FPS_LAST=now;if(FPS_EMA<28)SH_PAUSE=true;else if(FPS_EMA>45)SH_PAUSE=false}   // the shadow rebuild is skipped while the frame rate is low
+function glShadowUpdate(d,now){const gl=GLV.gl;if(!GLV.sh)glShadowInit();const S=GLV.sh;if(!S.ok)return;glFpsTick(now);if(SH_PAUSE&&!S.queue)return;
  const sun=DAYC.sun,hd=cam.yaw+Math.PI/2,cw=[d[0]+Math.cos(hd)*70,d[1]+Math.sin(hd)*70,d[2]];
  // The map is rebuilt in SLICES, not all at once: a full redraw of every tile in 900 m in one frame was the stutter. Now:
  //  - when the sun turned a little or the view moved 35 m, the light matrix is recomputed and a rebuild is STARTED: it clears the depth image once and queues the pieces to draw
@@ -22,7 +24,7 @@ function glShadowUpdate(d,now){const gl=GLV.gl;if(!GLV.sh)glShadowInit();const S
   const f=[-sun[0],-sun[1],-sun[2]],r=v3n(v3x(f,Math.abs(f[2])>0.95?[1,0,0]:[0,0,1])),u=v3x(r,f),ts=2*SH_R/SH_N;
   const cx=Math.round(v3d(r,cw)/ts)*ts,cy=Math.round(v3d(u,cw)/ts)*ts,cz=v3d(f,cw),M=S.nextM||(S.nextM=new Float32Array(16));
   M[0]=r[0]/SH_R;M[1]=u[0]/SH_R;M[2]=f[0]/SH_D;M[3]=0;M[4]=r[1]/SH_R;M[5]=u[1]/SH_R;M[6]=f[1]/SH_D;M[7]=0;M[8]=r[2]/SH_R;M[9]=u[2]/SH_R;M[10]=f[2]/SH_D;M[11]=0;M[12]=-cx/SH_R;M[13]=-cy/SH_R;M[14]=-cz/SH_D;M[15]=1;
-  const q=[];if(glBig()){if(TILE_FAR)q.push([0,TILE_FAR]);const T2=[];for(const T of TILES.values()){const dd=Math.hypot((T.i+0.5)*TILE-cw[0],(T.j+0.5)*TILE-cw[1]);if(dd<700)T2.push([dd,T])}T2.sort((a,b)=>a[0]-b[0]);for(const [dd,T] of T2){q.push([dd,T.ground]);q.push([dd,T.objs])}}
+  const q=[];if(glBig()){if(TILE_FAR)q.push([0,TILE_FAR]);const T2=[];for(const T of TILES.values()){const dd=Math.hypot((T.i+0.5)*TILE-cw[0],(T.j+0.5)*TILE-cw[1]);if(dd<(WD.cyber?420:700))T2.push([dd,T])}T2.sort((a,b)=>a[0]-b[0]);for(const [dd,T] of T2){q.push([dd,T.ground]);q.push([dd,T.objs])}}
   else{q.push([0,GLV.far]);q.push([1,GLV.near]);q.push([2,GLV.objs])}
   S.queue=q;S.qi=0;S.fresh=true}
  if(!S.queue)return;
