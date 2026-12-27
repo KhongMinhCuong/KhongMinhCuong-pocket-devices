@@ -10,8 +10,24 @@ function pxIngest(m){if(!m.x)return;PX=m.x;pxAt=performance.now();
  if(PX.es!==pxSeq){pxSeq=PX.es;if(PX.ev===4){pxFlash=pxAt}else if(PX.ev===2){pxMsg='TRÚNG';pxMsgAt=pxAt}else if(PX.ev===3){pxMsg='HẾT LƯỢT';pxMsgAt=pxAt}else if(PX.ev===5){pxMsg='ĐÃ KHÓA';pxMsgAt=pxAt}}}
 // extrapolate a board position by its velocity since the packet arrived (packets come ~20 per second)
 const pxPos=(a,i0)=>{const e=Math.min(0.12,(performance.now()-pxAt)/1000);return[a[i0]+a[i0+3]*e,a[i0+1]+a[i0+4]*e,a[i0+2]+a[i0+5]*e]};
+// ---- enemy saucer as REAL 3D (WebGL): a lens-shaped hull, dome, glowing rim lights. It is drawn in the same pass as the other vehicles, so the depth test hides it behind
+// buildings and shows its true size/distance. Radius 2.3 m (a bit larger than the 1.4 m hit sphere). The 2D version below is only the fallback when WebGL is off.
+function glSaucer(g,t,i,now){const st=t[0];if(st===3||st===2)return;const e=Math.min(0.12,(performance.now()-pxAt)/1000),x=t[2]+t[5]*e,y=t[3]+t[6]*e,z=t[4]+t[7]*e,R=2.3;
+ const tagA=Math.max(0,1-(performance.now()-pxTagAt[i])/350),b=st===1?[196,60,170]:[150,60,200],hull=[Math.min(255,b[0]+tagA*90),Math.min(255,b[1]+tagA*160),Math.min(255,b[2]+tagA*50)],under=[60,28,86],dome=[170,205,255];
+ const spin=now*0.0025,N=14,ring=(r,h,k)=>[x+Math.cos(spin+k/N*6.2832)*r,y+Math.sin(spin+k/N*6.2832)*r,z+h];
+ // profile rings (radius, height): belly -> rim -> shoulder -> dome base -> dome top
+ const prof=[[0.0,-0.55*0.5,under],[0.55,-0.42*0.5,under],[1.0,0.0,hull],[0.62,0.34*0.5,hull],[0.34,0.46*0.5,dome],[0.0,0.9*0.5,dome]];
+ for(let a=0;a<prof.length-1;a++){const p0=prof[a],p1=prof[a+1];for(let k=0;k<N;k++){const A=ring(p0[0]*R,p0[1]*R,k),B=ring(p0[0]*R,p0[1]*R,k+1),C=ring(p1[0]*R,p1[1]*R,k+1),D=ring(p1[0]*R,p1[1]*R,k),col=p1[2];
+  if(p0[0]===0){g.tri([x,y,z+p0[1]*R],C,D,col)}else if(p1[0]===0){g.tri(A,B,[x,y,z+p1[1]*R],col)}else g.quad(A,B,C,D,col)}}
+ const pulse=0.5+0.5*Math.sin(now*0.01+i);   // rim lights: 6 small bright blocks, they are the saucer's only emissive part (drawn by the same mesh, so they just look bright)
+ for(let k=0;k<6;k++){const an=spin*1.3+k/6*6.2832,lx=x+Math.cos(an)*R*1.0,ly=y+Math.sin(an)*R*1.0,lz=z+0.02*R,s=0.14*R,c=[255,255,Math.floor(210+45*pulse)];
+  g.quad([lx-s,ly-s,lz+s],[lx+s,ly-s,lz+s],[lx+s,ly+s,lz+s],[lx-s,ly+s,lz+s],c);g.quad([lx-s,ly-s,lz-s],[lx-s,ly+s,lz-s],[lx+s,ly+s,lz-s],[lx+s,ly-s,lz-s],c)}}
+// pips (hits so far) and the lock frame: drawn on the 2D canvas over the 3D saucer, at the saucer's screen position
+function pxTagOverlay(t,i,c,R){for(let k=0;k<PRX.T_HITS;k++){g.fillStyle=k<t[1]?'#ff5f7e':'rgba(255,255,255,0.35)';g.beginPath();g.arc(c[0]+(k-1.5)*R*0.38,c[1]-R*0.95,Math.max(1.6,R*0.1),0,7);g.fill()}
+ const sh=(pxLock(i)===1)?'#7CFF8A':(pxLock(i)===2?'#ffd166':null);if(sh){g.strokeStyle=sh;g.lineWidth=2*RS;g.beginPath();g.rect(c[0]-R*1.4,c[1]-R*0.9,R*2.8,R*1.8);g.stroke()}}
+function pxDrawTag(t,i,W,H){const e=Math.min(0.12,(performance.now()-pxAt)/1000),c=project([t[2]+t[5]*e,t[3]+t[6]*e,t[4]+t[7]*e],cam,W,H);if(!c)return;const sc=0.9*H/c[2],R=Math.max(9*RS,2.3*sc);pxTagOverlay(t,i,c,R)}
 // ---- target model: a flat saucer-like drone, clearly different from the player's: magenta body, a ring of white lights, no arms ----
-function pxDrawTarget(t,i,now,W,H,hz){const st=t[0];if(st===3)return;const pos=[t[2]+t[5]*Math.min(0.12,(performance.now()-pxAt)/1000),t[3]+t[6]*Math.min(0.12,(performance.now()-pxAt)/1000),t[4]+t[7]*Math.min(0.12,(performance.now()-pxAt)/1000)];
+function pxDrawTarget(t,i,now,W,H,hz){const st=t[0];if(st===3)return;if(GLV&&st!==2){pxDrawTag(t,i,W,H);return}const pos=[t[2]+t[5]*Math.min(0.12,(performance.now()-pxAt)/1000),t[3]+t[6]*Math.min(0.12,(performance.now()-pxAt)/1000),t[4]+t[7]*Math.min(0.12,(performance.now()-pxAt)/1000)];
  const c=project(pos,cam,W,H);if(!c)return;const sc=0.9*H/c[2],R=Math.max(9*RS,2.3*sc);   // drawn about 1.6x larger than its hit sphere and never smaller than ~9 px, so it can still be found at 250 m
  if(st===2){   // fake burst: expanding rings and sparks, no debris, nothing is harmed
   const a=Math.min(1,(performance.now()-pxBurstAt[i])/1600);for(let k=0;k<3;k++){const r=R*(0.8+a*(3+k*1.8)),al=(1-a)*0.7;g.strokeStyle=`rgba(255,${180-k*50},${60+k*40},${al})`;g.lineWidth=(3-k)*RS;g.beginPath();g.arc(c[0],c[1],r,0,7);g.stroke()}
@@ -22,9 +38,7 @@ function pxDrawTarget(t,i,now,W,H,hz){const st=t[0];if(st===3)return;const pos=[
  g.fillStyle='rgb(60,28,86)';g.beginPath();g.ellipse(c[0],c[1]+R*0.28,R*1.05,R*0.26,0,0,Math.PI);g.fill();
  g.fillStyle='rgba(200,220,255,0.85)';g.beginPath();g.ellipse(c[0],c[1]-R*0.12,R*0.5,R*0.3,0,Math.PI,0);g.fill();
  const pulse=0.5+0.5*Math.sin(now*0.01+i);for(let k=0;k<6;k++){const an=k/6*6.283+now*0.003,lx=c[0]+Math.cos(an)*R*1.05,ly=c[1]+R*0.1+Math.sin(an)*R*0.38;g.fillStyle=`rgba(255,255,255,${0.5+0.5*pulse})`;g.beginPath();g.arc(lx,ly,Math.max(1.2,R*0.07),0,7);g.fill()}
- // hit counter: four pips above the target
- for(let k=0;k<PRX.T_HITS;k++){g.fillStyle=k<t[1]?'#ff5f7e':'rgba(255,255,255,0.35)';g.beginPath();g.arc(c[0]+(k-1.5)*R*0.38,c[1]-R*0.95,Math.max(1.6,R*0.1),0,7);g.fill()}
- const sh=(pxLock(i)===1)?'#7CFF8A':(pxLock(i)===2?'#ffd166':null);if(sh){g.strokeStyle=sh;g.lineWidth=2*RS;g.beginPath();g.rect(c[0]-R*1.4,c[1]-R*0.9,R*2.8,R*1.8);g.stroke()}}
+ pxTagOverlay(t,i,c,R)}
 const pxLock=i=>PX&&PX.li===i?(PX.lk?1:2):0;
 // ---- enemy ring: PX.P is the orbs, grouped by RING_N (5) in the order the board fired them. Each orb is a glowing energy ball; a thin ring links the orbs of one ring so the circle reads at a glance. ----
 function pxDrawPuffs(now,W,H){if(!PX||!PX.P.length)return;const N=5,orbs=PX.P,rings=[];

@@ -28,5 +28,5 @@ function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))ret
  gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
  gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
  if(GLV.sea){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.uniform1i(U.uMode,6);glDraw(GLV.sea);gl.depthMask(true);gl.disable(gl.BLEND)}
- const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
+ const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));if(PX&&typeof glSaucer==='function')for(let i=0;i<3;i++)if(PX.T[i])glSaucer(g2,PX.T[i],i,now);GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
  return true}

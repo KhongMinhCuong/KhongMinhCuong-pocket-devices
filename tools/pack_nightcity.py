@@ -95,6 +95,8 @@ for q0 in range(N3*N3):
     ca,sa=math.cos(a_),math.sin(a_);bx=mx+cu*ca-cv*sa;by=my+cu*sa+cv*ca
     if w<4 or d_<4:continue
     boxes.append((bx,by,w,d_,a_,top_))
+TALL=0.5   # towers are built at half their real height: fewer huge faces on the screen (smoother on phones) and a lower skyline to fly between
+boxes=[(bx,by,w,d_,a_,t*TALL) for bx,by,w,d_,a_,t in boxes]
 print('building boxes',len(boxes),'tallest',round(max(b[5] for b in boxes)),'m')
 # ground = terrain only; the roofs are the BOXES now (physics reads obs::Box, the page draws the same boxes)
 bh=[0.0]*(G*G)
