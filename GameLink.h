@@ -218,7 +218,7 @@ esp_err_t cityHandler(httpd_req_t *req) {   // GET /city/<slug>.json  (gzip file
   const char *u = req->uri + 6; char slug[24] = {}; for (int i = 0; i < 23 && u[i] && u[i] != '.' && u[i] != '?'; ++i) slug[i] = u[i];
   for (int i = 0; i < cityCount; ++i) if (!strcmp(slug, CITIES_DATA[i].slug)) {
     File f = FFat.open(String("/maps/") + slug + ".json.gz"); if (!f) break;
-    httpd_resp_set_type(req, "application/json"); httpd_resp_set_hdr(req, "Content-Encoding", "gzip"); httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
+    httpd_resp_set_type(req, "application/json"); httpd_resp_set_hdr(req, "Content-Encoding", "gzip"); httpd_resp_set_hdr(req, "Cache-Control", "no-cache");   // always revalidate: a map updated on the board must not be hidden by a day-old copy in the phone
     static uint8_t chunk[2048]; size_t n;
     while ((n = f.read(chunk, sizeof chunk)) > 0) if (httpd_resp_send_chunk(req, (const char *)chunk, n) != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(req, nullptr, 0); }
