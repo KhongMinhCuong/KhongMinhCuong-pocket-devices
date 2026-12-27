@@ -24,7 +24,7 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
  glBridges(ob,inT);
  const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
- T.lamps=glUpload(lg,false);T.pools=glUpload(pg,false);T.ads=WD.cyber?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+ if(GLV.sh)GLV.sh.dirty=true;T.lamps=glUpload(lg,false);T.pools=glUpload(pg,false);T.ads=WD.cyber?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
 function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
 function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=4,wanted=[];

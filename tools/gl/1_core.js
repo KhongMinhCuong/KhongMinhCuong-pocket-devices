@@ -19,13 +19,20 @@ fs:`#version 300 es
 precision highp float;
 in vec3 vW;in vec3 vCol;out vec4 o;
 uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
+uniform highp sampler2DShadow uSh;uniform mat4 uLP;uniform vec3 uSun;uniform float uShAmt,uShTs,uShOn;
 `+GPAL+`
 void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
  float dist=length(vW-uCam),l,fog;vec3 c;float nf=1.-smoothstep(120.,1100.,dist);nf*=nf;   // nf: how much night light survives at this distance
  if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));
-  if(uNeon>0.){vec2 fc=fract(t*sz);float hf=fc.x>=fc.y?0.:1.;vec2 cl=floor(vW.xy/9.);float hh=sin(cl.x*12.9898+cl.y*78.233+hf*37.719)*43758.5453;c*=0.82+0.36*fract(hh);}}else c=vCol;
- if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
+  if(uNeon>0.){vec2 fc=fract(t*sz);float hf=fc.x>=fc.y?0.:1.;vec2 cl=floor(vW.xy/9.);float hh=sin(cl.x*12.9898+cl.y*78.233+hf*37.719)*43758.5453;float wt=(c.b>c.r*1.7&&c.b>c.g*1.15)?1.:0.;c*=mix(0.82+0.36*fract(hh),0.7+0.6*fract(hh),wt);}}else c=vCol;
+ if(uMode==2){l=0.5+0.6*max(0.,dot(n,uSun))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
  else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
+ if(uShOn>0.5&&uMode<3){   // SHADOW: is this point hidden from the sun? The shadow map is an orthographic depth image seen from the sun (see glShadowUpdate)
+  float ndl=dot(n,uSun);vec3 sp=vW+n*uShTs*1.8;vec4 q=uLP*vec4(sp,1.);vec3 s3=q.xyz*0.5+0.5;
+  float edge=1.-smoothstep(0.78,0.97,max(abs(q.x),abs(q.y)));   // fade the shadow out towards the edge of the map (no hard cut)
+  float bias=(0.15+0.55*(1.-clamp(ndl,0.,1.)))/1800.;   // metres / depth range (1800 m)
+  float vis=texture(uSh,vec3(s3.xy,s3.z-bias))*smoothstep(-0.02,0.14,ndl);   // faces turned away from the sun are in shade
+  float sh=mix(1.,vis,edge);l*=mix(1.-0.55*uShAmt,1.,sh);}
  if(uMode==6){   // sea surface: vCol.r = depth of the bed below this point (0 = at the shore, 1 = 40 m deep)
   float dep=vCol.r;vec3 shallow=vec3(.20,.62,.78),deepc=vec3(.03,.14,.30);if(uNeon>0.){shallow=vec3(.12,.42,.62);deepc=vec3(.02,.06,.20);}
   vec3 wc0=mix(shallow,deepc,smoothstep(0.,.35,dep));float rip0=0.5+0.5*sin(vW.x*0.09+vW.y*0.07+vW.z)*sin(vW.x*0.05-vW.y*0.11);wc0=mix(wc0*uLight,uSky,fog*0.8)+vec3(.03,.06,.1)*rip0*uLight.g;
@@ -57,6 +64,10 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  fog=mix(fog,min(1.,fog*1.35+0.1*(1.-nf)),uNight*step(1.5,float(uMode)+0.5)*float(uMode==2));
  vec3 col=mix(lit,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
  if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
+dvs:`#version 300 es
+layout(location=0) in vec3 aPos;uniform mat4 uLP;void main(){gl_Position=uLP*vec4(aPos,1.);}`,
+dfs:`#version 300 es
+precision lowp float;out vec4 o;void main(){o=vec4(0.);}`,
 svs:`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
 sfs:`#version 300 es
@@ -70,7 +81,7 @@ function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderS
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
 function glInit(){let gl=null;try{gl=$('gl').getContext('webgl2',{antialias:true,alpha:false,powerPreference:'high-performance'})}catch(e){}
  if(!gl){GLWHY='trình duyệt không cấp WebGL2 (tăng tốc phần cứng tắt hoặc GPU bị chặn)';return false}
- try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
+ try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),dp:glProg(gl,GLS.dvs,GLS.dfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
   GLV.emptyVao=gl.createVertexArray();const ext=gl.getExtension('EXT_texture_filter_anisotropic');GLV.aniso=ext?Math.min(8,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):0;GLV.anisoExt=ext;glResize();return true}
  catch(e){console.log('GL init failed',e);GLWHY='lỗi shader/GPU: '+String(e.message).split('\n')[0].slice(0,90);GLV=null;return false}}
 // Retro look: render at a low fixed height, let the browser scale it up with hard pixels (CSS image-rendering), and cut colours to the 16-colour palette in the shader.

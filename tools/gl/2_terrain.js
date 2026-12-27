@@ -6,7 +6,7 @@ function glBig(){return WD.real&&(WD.half>1500||WD.cyber)}   // Night City (2.8 
 function glParams(){if(!WD.real)return{nh:720,nc:9,F:3200,fc:40};const nc=WD.half>600?9:5,want=glBig()?WD.half:(WD.half>600?Math.min(WD.half,720):Math.ceil(WD.half/40)*40);return{nh:Math.ceil(want/nc)*nc,nc,F:2600,fc:40}}
 const gcol=(x,y)=>latColour(Math.floor(x/9),Math.floor(y/9));
 // Faceted ground: the cyber map tints each of the two triangles of a 9 m cell by its own amount (0.82 .. 1.18), so the triangles read even on level ground, like the slopes of the Lai Chau map.
-const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,k=0.82+0.36*(h-Math.floor(h));return[col[0]*k,col[1]*k,col[2]*k]};
+const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,f=h-Math.floor(h),water=col[2]>col[0]*1.7&&col[2]>col[1]*1.15,k=water?0.7+0.6*f:0.82+0.36*f;return[col[0]*k,col[1]*k,col[2]*k]};   // water triangles vary more (0.7 .. 1.3)
 // height of the DRAWN surface: bilinear on the same 9 m lattice the tiles use (triangle split matches the mesh)
 function glMeshH(x,y){if(glBig()){const c=9,gx=x/c,gy=y/c,i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j,h00=gridH(i,j),h10=gridH(i+1,j),h01=gridH(i,j+1),h11=gridH(i+1,j+1);return fx>=fy?h00+(h10-h00)*fx+(h11-h10)*fy:h00+(h11-h01)*fx+(h01-h00)*fy}
  const T=GLV.T;if(!T)return terrainH(x,y);const nh=T.nh,c=T.nc,M=T.M;if(x<=-nh||x>=nh||y<=-nh||y>=nh)return terrainH(x,y);

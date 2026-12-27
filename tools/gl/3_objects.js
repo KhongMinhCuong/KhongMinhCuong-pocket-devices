@@ -86,15 +86,23 @@ function glBridge(geo,b){const x=b.x,y=b.y,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5,
 const GLAMP=[255,214,140],GNEON=[[255,40,160],[20,235,255],[180,60,255],[255,120,30]];
 // Bridge decks. A real bridge is several parallel lanes: drawing each lane as its own ribbon gave a pile of stripes. Instead every over-water lane point is dropped into a 4 m grid of deck
 // cells (x,y -> mean height); each cell becomes one flat square, with a thin edge where there is no neighbour (the rail) and a pier below every ~10th cell that has open water under it.
-function glBridges(ob,inT){if(WD.sea==null)return;const cy=!!WD.cyber,C=4,deck=cy?[62,54,92]:[124,120,112],rail=cy?[128,74,156]:[150,146,138],pier=cy?[40,36,64]:[100,96,90],over=(x,y)=>WD.overSea(x,y);
+function glBridges(ob,inT){if(WD.sea==null)return;const cy=!!WD.cyber,C=4,deck=cy?[74,62,108]:[124,120,112],rail=cy?[150,84,176]:[150,146,138],pier=cy?[40,36,64]:[100,96,90],over=(x,y)=>WD.overSea(x,y);
  const cells=new Map(),key=(i,j)=>i*100003+j;
  for(const r of WD.roads){if(!r.z)continue;const pts=densify(r.p,1.5);for(let n=0;n<pts.length;n++){const q=pts[n];if(inT&&!inT(q[0],q[1]))continue;if(!over(q[0],q[1]))continue;
    const k=Math.min(r.p.length-1.001,n/Math.max(1,pts.length-1)*(r.p.length-1)),i0=Math.floor(k),f=k-i0,z=r.z[i0]*(1-f)+r.z[i0+1]*f,hw=Math.max(3,r.w*0.5);
-   for(let dx=-hw;dx<=hw;dx+=C/2)for(let dy=-hw;dy<=hw;dy+=C/2){const x=q[0]+dx,y=q[1]+dy,ci=Math.floor(x/C),cj=Math.floor(y/C),kk=key(ci,cj),c=cells.get(kk);if(c){c.z=(c.z*c.n+z)/(c.n+1);c.n++}else cells.set(kk,{i:ci,j:cj,z,n:1})}}}
- let nc=0;for(const c of cells.values()){const x0=c.i*C,y0=c.j*C,z=c.z,a=[x0,y0,z],b=[x0+C,y0,z],d=[x0+C,y0+C,z],e=[x0,y0+C,z];{const tone=(h)=>{const q=Math.sin(c.i*12.9898+c.j*78.233+h*37.719)*43758.5453,k=0.82+0.36*(q-Math.floor(q));return[deck[0]*k,deck[1]*k,deck[2]*k]};ob.tri(a,b,d,tone(0));ob.tri(a,d,e,tone(1))}
-  const nb=[[0,-1,a,b],[1,0,b,d],[0,1,d,e],[-1,0,e,a]];for(const [di,dj,p0,p1] of nb){const o=cells.get(key(c.i+di,c.j+dj));if(!o||Math.abs(o.z-z)>6){   // edge: a rail on top and a skirt below
-    ob.quad([p0[0],p0[1],z],[p1[0],p1[1],z],[p1[0],p1[1],z+0.9],[p0[0],p0[1],z+0.9],rail);ob.quad([p0[0],p0[1],z-0.7],[p1[0],p1[1],z-0.7],[p1[0],p1[1],z],[p0[0],p0[1],z],gsc(deck,0.7))}}
-  if((++nc%10)===0){const px=x0+C/2,py=y0+C/2,gz=glMeshH(px,py),w=1.1;if(gz<z-4)glBox3(ob,px-w,py-w,gz-1,px+w,py+w,z-0.6,pier)}}}
+   for(let dx=-hw;dx<=hw;dx+=C/2)for(let dy=-hw;dy<=hw;dy+=C/2){const ci=Math.floor((q[0]+dx)/C),cj=Math.floor((q[1]+dy)/C),kk=key(ci,cj),c=cells.get(kk);if(c){c.s+=z;c.n++}else cells.set(kk,{i:ci,j:cj,s:z,n:1})}}}
+ for(const c of cells.values()){c.z=c.s/c.n}
+ // flyovers: a cell near a much higher cell is dropped if it is the lower one (it is the road UNDER the flyover; that road is drawn on the ground)
+ {const drop=[];for(const c of cells.values())for(const [a,b] of[[1,0],[-1,0],[0,1],[0,-1]]){const o=cells.get(key(c.i+a,c.j+b));if(o&&o.z-c.z>6){drop.push(key(c.i,c.j));break}}for(const k of drop)cells.delete(k)}
+ for(let pass=0;pass<2;pass++){const add=[];const seen=new Set();for(const c of cells.values())for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){const ci=c.i+di,cj=c.j+dj,kk=key(ci,cj);if(cells.has(kk)||seen.has(kk))continue;seen.add(kk);
+   let s2=0,n2=0;for(const [a,b] of[[1,0],[-1,0],[0,1],[0,-1]]){const o=cells.get(key(ci+a,cj+b));if(o){s2+=o.z;n2++}}if(n2>=2)add.push({i:ci,j:cj,z:s2/n2,s:0,n:1})}
+  for(const c of add)cells.set(key(c.i,c.j),c)}   // close the pin-holes between lane points
+ const vz=new Map(),vh=(i,j)=>{const k=key(i,j);let v=vz.get(k);if(v!==undefined)return v;let s2=0,n2=0;for(const [a,b] of[[0,0],[-1,0],[0,-1],[-1,-1]]){const o=cells.get(key(i+a,j+b));if(o){s2+=o.z;n2++}}v=n2?s2/n2:0;{const zs=[];for(const [a2,b2] of[[0,0],[-1,0],[0,-1],[-1,-1]]){const o=cells.get(key(i+a2,j+b2));if(o)zs.push(o.z)}if(zs.length){zs.sort((p,q)=>p-q);const med=zs[zs.length>>1];v=Math.max(med-3,Math.min(med+3,v))}}vz.set(k,v);return v};
+ let nc=0;for(const c of cells.values()){const x0=c.i*C,y0=c.j*C,za=vh(c.i,c.j),zb=vh(c.i+1,c.j),zd=vh(c.i+1,c.j+1),ze=vh(c.i,c.j+1),a=[x0,y0,za],b=[x0+C,y0,zb],d=[x0+C,y0+C,zd],e=[x0,y0+C,ze];
+  {const tone=(h)=>{const q=Math.sin(c.i*12.9898+c.j*78.233+h*37.719)*43758.5453,k=0.9+0.2*(q-Math.floor(q));return[deck[0]*k,deck[1]*k,deck[2]*k]};ob.tri(a,b,d,tone(0));ob.tri(a,d,e,tone(1))}
+  const nb=[[0,-1,a,b],[1,0,b,d],[0,1,d,e],[-1,0,e,a]];for(const [di,dj,p0,p1] of nb){if(cells.has(key(c.i+di,c.j+dj)))continue;   // free edge: a low rail on top and a skirt under it
+   ob.quad([p0[0],p0[1],p0[2]],[p1[0],p1[1],p1[2]],[p1[0],p1[1],p1[2]+0.8],[p0[0],p0[1],p0[2]+0.8],rail);ob.quad([p0[0],p0[1],p0[2]-0.9],[p1[0],p1[1],p1[2]-0.9],[p1[0],p1[1],p1[2]],[p0[0],p0[1],p0[2]],gsc(deck,0.65))}
+  if((++nc%14)===0){const px=x0+C/2,py=y0+C/2,gz=glMeshH(px,py),w=1.1;if(gz<(za+zd)/2-4)glBox3(ob,px-w,py-w,gz-1,px+w,py+w,(za+zd)/2-0.9,pier)}}}
 function glBox3(geo,x0,y0,z0,x1,y1,z1,col){geo.box([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],col)}
 // A street lamp: a grey pole, an arm that reaches over the road, and the lamp head. The pole and arm are ordinary geometry (`ob`, lit like any object, visible by day);
 // the lamp head is emissive (`glow`, drawn in uMode 3) and only shines at night. dirx,diry = unit vector from the pole towards the road.

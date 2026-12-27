@@ -280,6 +280,7 @@ const ZCY=[[16,40,70],[40,34,58],[46,38,66],[60,84,52],[70,104,56],[150,160,190]
 function latColour(ix,iy){const k=ix*100003+iy;let v=LC.get(k);if(v)return v;
  const cx=(ix+0.5)*LAT,cy=(iy+0.5)*LAT,hm=(latH(ix*LAT,iy*LAT,LAT)+latH((ix+1)*LAT,iy*LAT,LAT)+latH((ix+1)*LAT,(iy+1)*LAT,LAT)+latH(ix*LAT,(iy+1)*LAT,LAT))/4,z=WD.zoneAt(cx,cy,hm);let col=(WD.cyber?ZCY:ZCOL)[z].slice();
  if(WD.cyber){const f=WD.fbm(cx*0.03,cy*0.03,2,5),m=0.86+f*0.3;col=[col[0]*m,col[1]*m,col[2]*m];
+  if(z===0){const w1=WD.fbm(cx*0.018,cy*0.018,3,53),w2=WD.fbm(cx*0.06+9,cy*0.06-4,2,59);col=[14+20*w1+10*w2,58+42*w1+18*w2,102+36*w1+16*w2]}   // water: deep blue to shallow teal in patches
   if(z!==0&&z!==1&&z!==3){const pa=WD.fbm(cx*0.012,cy*0.012,3,23),pb=WD.fbm(cx*0.02+40,cy*0.02-17,2,31);   // grey / white patches (concrete, ash) and rust patches
    if(pa>0.58){const t=Math.min(1,(pa-0.58)/0.1),g=150+60*WD.fbm(cx*0.08,cy*0.08,2,37);col=[col[0]+(g-col[0])*t*0.9,col[1]+(g-col[1])*t*0.9,col[2]+(g+8-col[2])*t*0.9]}
    else if(pb>0.63){const t=Math.min(1,(pb-0.63)/0.08);col=[col[0]+(170-col[0])*t*0.7,col[1]+(92-col[1])*t*0.7,col[2]+(62-col[2])*t*0.7]}}
@@ -536,7 +537,7 @@ function adLoadUser(){let left=0;for(let i=0;i<AD_N;i++){const im=new Image();le
 // time of day lives in DAYC: sky gradient (top / middle / horizon), the sun colour x intensity that multiplies every lit surface, and `night` (0 day .. 1 night) for stars and windows.
 const DAY_MS=30*60*1000,T0=8/24;let DAY_OFF=0;   // DAY_OFF: hours added by the +3h button
 let DAY_MODE=localStorage.getItem('daymode')||'auto';   // 'auto' = the 30 min clock, 'day' = fixed noon, 'night' = fixed midnight
-const DAYC={top:[.1,.23,.36],mid:[.43,.63,.78],low:[.56,.72,.84],light:[1,1,1],night:0,hour:8};
+const DAYC={top:[.1,.23,.36],mid:[.43,.63,.78],low:[.56,.72,.84],light:[1,1,1],night:0,hour:8,sun:[0.5,-0.3,0.8],shAmt:1};
 // key times (hour) -> colours; linear blend between neighbours, wrapping at 24
 const DAYK=[ // hour, skyTop, skyMid, horizon, sunColour*intensity
  [0, [.01,.02,.07],[.03,.05,.14],[.07,.08,.20],[.42,.48,.72]],
@@ -549,10 +550,14 @@ const DAYK=[ // hour, skyTop, skyMid, horizon, sunColour*intensity
  [19.5,[.05,.06,.18],[.22,.17,.32],[.42,.25,.36],[.55,.48,.66]],
  [21, [.02,.03,.10],[.05,.07,.18],[.10,.11,.25],[.42,.48,.72]],
  [24, [.01,.02,.07],[.03,.05,.14],[.07,.08,.20],[.42,.48,.72]]];
-function dayUpdate(now){const h=DAY_MODE==='day'?12:DAY_MODE==='night'?0:((((now%DAY_MS)/DAY_MS)+T0)*24+DAY_OFF)%24;DAYC.hour=h;
+function dayUpdate(now){const h=DAY_MODE==='day'?10:DAY_MODE==='night'?0:((((now%DAY_MS)/DAY_MS)+T0)*24+DAY_OFF)%24;DAYC.hour=h;
  let i=0;while(i<DAYK.length-2&&h>=DAYK[i+1][0])i++;const A=DAYK[i],B=DAYK[i+1],t=(h-A[0])/(B[0]-A[0]),k=t*t*(3-2*t);
  for(let n=0;n<3;n++){DAYC.top[n]=A[1][n]+(B[1][n]-A[1][n])*k;DAYC.mid[n]=A[2][n]+(B[2][n]-A[2][n])*k;DAYC.low[n]=A[3][n]+(B[3][n]-A[3][n])*k;DAYC.light[n]=A[4][n]+(B[4][n]-A[4][n])*k}
- const sun=Math.max(0,Math.min(1,(DAYC.light[0]+DAYC.light[1]+DAYC.light[2])/3));DAYC.night=Math.max(0,Math.min(1,(0.74-sun)/0.2))}
+ const sun=Math.max(0,Math.min(1,(DAYC.light[0]+DAYC.light[1]+DAYC.light[2])/3));DAYC.night=Math.max(0,Math.min(1,(0.74-sun)/0.2));
+ // Sun direction (unit vector TOWARDS the sun, x east, y north, z up). Daytime: rises in the east at 6, due south at noon, sets in the west at 18; elevation up to 68 deg, never below 20 deg
+ // (a lower sun would throw shadows kilometres long). At night the light is the moon: a fixed direction, and the shadows are faint.
+ {const t=Math.min(1,Math.max(0,(h-6)/12)),el=Math.max(0.35,Math.sin(t*Math.PI)*1.19),ce=Math.cos(el),dx=Math.cos(Math.PI*t)*ce,dy=-Math.sin(Math.PI*t)*ce*0.8-0.2*ce,dz=Math.sin(el),
+   mx=-0.45,my=0.55,mz=0.7,k=DAYC.night,x=dx+(mx-dx)*k,y=dy+(my-dy)*k,z=dz+(mz-dz)*k,l=Math.hypot(x,y,z);DAYC.sun=[x/l,y/l,z/l];DAYC.shAmt=1+(0.3-1)*k}}
 const DAY_LABEL={auto:'Giờ: tự động',day:'Giờ: ban ngày',night:'Giờ: ban đêm'};
 function dayCycle(){DAY_MODE=DAY_MODE==='auto'?'day':DAY_MODE==='day'?'night':'auto';localStorage.setItem('daymode',DAY_MODE)}
 const dayText=()=>{const h=Math.floor(DAYC.hour),m=Math.floor((DAYC.hour-h)*60);return(h<10?'0':'')+h+':'+(m<10?'0':'')+m};
@@ -578,6 +583,31 @@ function glProps(ob,glow,inT){if(!WD.props||!WD.props.length)return;
    glBox3(glow,x-0.5,y-0.5,z+H,x+0.5,y+0.5,z+H+1.4,[255,40,40])}
   else{const H=14+s*22,w=1.6+s*1.2;glBox3(ob,x-w,y-w*0.5,z-0.5,x+w,y+w*0.5,z+H,[34,30,52]);glow.quad([x-w*0.5,y-w*0.5-0.05,z+H*0.15],[x+w*0.5,y-w*0.5-0.05,z+H*0.15],[x+w*0.5,y-w*0.5-0.05,z+H*0.9],[x-w*0.5,y-w*0.5-0.05,z+H*0.9],c);glBox3(glow,x-w,y-w*0.5,z+H,x+w,y+w*0.5,z+H+0.25,c2)}}}
 
+// ---- Shadow map. One 2048 x 2048 depth image of the scene seen from the sun, orthographic, covering a 480 m square (SH_R = 240 m each way) ahead of the drone. Everything outside fades to "no shadow".
+// It is re-rendered only now and then (the sun barely moves; the box is snapped to texels so shadows do not crawl), so the per-frame cost is one texture lookup per pixel. ----
+const SH_N=2048,SH_R=240,SH_D=900;
+const v3x=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],v3n=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]},v3d=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function glShadowInit(){const gl=GLV.gl;GLV.sh={ok:false,tex:null,fb:null,M:new Float32Array(16),c:[1e9,1e9],sun:[0,0,1],t:0,dirty:true};const S=GLV.sh;
+ try{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,SH_N,SH_N,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL);S.tex=t;
+  const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,t,0);gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+  S.ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;S.fb=fb;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0)}
+ catch(e){S.ok=false;console.log('shadow map unavailable',e)}
+ if(!S.tex){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,1,1,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);S.tex=t;gl.activeTexture(gl.TEXTURE0)}}
+function glShadowUpdate(d,now){const gl=GLV.gl;if(!GLV.sh)glShadowInit();const S=GLV.sh;if(!S.ok)return;
+ const sun=DAYC.sun,hd=cam.yaw+Math.PI/2,cw=[d[0]+Math.cos(hd)*70,d[1]+Math.sin(hd)*70,d[2]];
+ const moved=Math.hypot(cw[0]-S.c[0],cw[1]-S.c[1])>35,turned=v3d(sun,S.sun)<Math.cos(0.0105),stale=S.dirty&&now-S.t>250;
+ if(!(moved||turned||stale))return;S.t=now;S.dirty=false;S.sun=sun.slice();S.c=[cw[0],cw[1]];
+ const f=[-sun[0],-sun[1],-sun[2]],r=v3n(v3x(f,Math.abs(f[2])>0.95?[1,0,0]:[0,0,1])),u=v3x(r,f),ts=2*SH_R/SH_N;
+ const cx=Math.round(v3d(r,cw)/ts)*ts,cy=Math.round(v3d(u,cw)/ts)*ts,cz=v3d(f,cw),M=S.M;   // the box centre is snapped to whole texels: shadows stay put while the box slides
+ M[0]=r[0]/SH_R;M[1]=u[0]/SH_R;M[2]=f[0]/SH_D;M[3]=0;M[4]=r[1]/SH_R;M[5]=u[1]/SH_R;M[6]=f[1]/SH_D;M[7]=0;M[8]=r[2]/SH_R;M[9]=u[2]/SH_R;M[10]=f[2]/SH_D;M[11]=0;M[12]=-cx/SH_R;M[13]=-cy/SH_R;M[14]=-cz/SH_D;M[15]=1;
+ gl.bindFramebuffer(gl.FRAMEBUFFER,S.fb);gl.viewport(0,0,SH_N,SH_N);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);gl.colorMask(false,false,false,false);
+ gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,3);gl.useProgram(GLV.dp.p);gl.uniformMatrix4fv(GLV.dp.U.uLP,false,M);
+ if(glBig()){glDraw(TILE_FAR);for(const T of TILES.values()){if(Math.hypot((T.i+0.5)*TILE-cw[0],(T.j+0.5)*TILE-cw[1])<900){glDraw(T.ground);glDraw(T.objs)}}}
+ else{glDraw(GLV.far);glDraw(GLV.near);glDraw(GLV.objs)}
+ gl.disable(gl.POLYGON_OFFSET_FILL);gl.colorMask(true,true,true,true);gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
+
 // ===== WebGL renderer (depth buffer). Every surface is a triangle with a depth test, so draw order can never be wrong. =====
 // Source lives in tools/gl/*.js; tools/embed_gl.py splices it into GamePage.h between the GL markers. The 2D canvas stays as an overlay (drone) and as a fallback.
 var GLV=null,GLWHY='';
@@ -599,13 +629,20 @@ fs:`#version 300 es
 precision highp float;
 in vec3 vW;in vec3 vCol;out vec4 o;
 uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
+uniform highp sampler2DShadow uSh;uniform mat4 uLP;uniform vec3 uSun;uniform float uShAmt,uShTs,uShOn;
 `+GPAL+`
 void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n;
  float dist=length(vW-uCam),l,fog;vec3 c;float nf=1.-smoothstep(120.,1100.,dist);nf*=nf;   // nf: how much night light survives at this distance
  if(uMode==0){vec2 t=(vW.xy-uBox.xy)*uBox.zw,sz=vec2(textureSize(uTex,0)),cell=floor(t*sz);vec3 cs=texelFetch(uTex,ivec2(cell),0).rgb,cm=textureLod(uTex,t,log2(max(1.,length(fwidth(t*sz))*1.5))).rgb;c=mix(cs,cm,smoothstep(0.7,2.5,length(fwidth(t*sz))));
-  if(uNeon>0.){vec2 fc=fract(t*sz);float hf=fc.x>=fc.y?0.:1.;vec2 cl=floor(vW.xy/9.);float hh=sin(cl.x*12.9898+cl.y*78.233+hf*37.719)*43758.5453;c*=0.82+0.36*fract(hh);}}else c=vCol;
- if(uMode==2){l=0.5+0.6*max(0.,dot(n,normalize(vec3(0.55,0.4,0.75))))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
+  if(uNeon>0.){vec2 fc=fract(t*sz);float hf=fc.x>=fc.y?0.:1.;vec2 cl=floor(vW.xy/9.);float hh=sin(cl.x*12.9898+cl.y*78.233+hf*37.719)*43758.5453;float wt=(c.b>c.r*1.7&&c.b>c.g*1.15)?1.:0.;c*=mix(0.82+0.36*fract(hh),0.7+0.6*fract(hh),wt);}}else c=vCol;
+ if(uMode==2){l=0.5+0.6*max(0.,dot(n,uSun))+0.12*n.z;fog=pow(min(1.,dist/900.),1.2)*0.7;}
  else{l=clamp(0.86+(n.x*0.9+n.y*0.55)/max(n.z,0.25)*1.1,0.55,1.14);fog=pow(min(1.,dist/3800.),1.35)*0.82;}
+ if(uShOn>0.5&&uMode<3){   // SHADOW: is this point hidden from the sun? The shadow map is an orthographic depth image seen from the sun (see glShadowUpdate)
+  float ndl=dot(n,uSun);vec3 sp=vW+n*uShTs*1.8;vec4 q=uLP*vec4(sp,1.);vec3 s3=q.xyz*0.5+0.5;
+  float edge=1.-smoothstep(0.78,0.97,max(abs(q.x),abs(q.y)));   // fade the shadow out towards the edge of the map (no hard cut)
+  float bias=(0.15+0.55*(1.-clamp(ndl,0.,1.)))/1800.;   // metres / depth range (1800 m)
+  float vis=texture(uSh,vec3(s3.xy,s3.z-bias))*smoothstep(-0.02,0.14,ndl);   // faces turned away from the sun are in shade
+  float sh=mix(1.,vis,edge);l*=mix(1.-0.55*uShAmt,1.,sh);}
  if(uMode==6){   // sea surface: vCol.r = depth of the bed below this point (0 = at the shore, 1 = 40 m deep)
   float dep=vCol.r;vec3 shallow=vec3(.20,.62,.78),deepc=vec3(.03,.14,.30);if(uNeon>0.){shallow=vec3(.12,.42,.62);deepc=vec3(.02,.06,.20);}
   vec3 wc0=mix(shallow,deepc,smoothstep(0.,.35,dep));float rip0=0.5+0.5*sin(vW.x*0.09+vW.y*0.07+vW.z)*sin(vW.x*0.05-vW.y*0.11);wc0=mix(wc0*uLight,uSky,fog*0.8)+vec3(.03,.06,.1)*rip0*uLight.g;
@@ -637,6 +674,10 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  fog=mix(fog,min(1.,fog*1.35+0.1*(1.-nf)),uNight*step(1.5,float(uMode)+0.5)*float(uMode==2));
  vec3 col=mix(lit,uSky,fog);   // c is 0..1 (RGBA8 texture and normalised byte attribute)
  if(uRetro==1)col=retro(col);o=vec4(col,1.);}`,
+dvs:`#version 300 es
+layout(location=0) in vec3 aPos;uniform mat4 uLP;void main(){gl_Position=uLP*vec4(aPos,1.);}`,
+dfs:`#version 300 es
+precision lowp float;out vec4 o;void main(){o=vec4(0.);}`,
 svs:`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.999,1.);}`,
 sfs:`#version 300 es
@@ -650,7 +691,7 @@ function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderS
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
 function glInit(){let gl=null;try{gl=$('gl').getContext('webgl2',{antialias:true,alpha:false,powerPreference:'high-performance'})}catch(e){}
  if(!gl){GLWHY='trình duyệt không cấp WebGL2 (tăng tốc phần cứng tắt hoặc GPU bị chặn)';return false}
- try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
+ try{const dbg=gl.getExtension('WEBGL_debug_renderer_info');GLWHY='GPU: '+(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?').slice(0,60);GLV={ok:true,gl,main:glProg(gl,GLS.vs,GLS.fs),sky:glProg(gl,GLS.svs,GLS.sfs),dp:glProg(gl,GLS.dvs,GLS.dfs),terrNear:null,terrFar:null,tex:null,houses:null,bridges:null,veg:new Map(),vehGeo:new Geo(2048),vehMesh:null,box:null,hg:new Map()};
   GLV.emptyVao=gl.createVertexArray();const ext=gl.getExtension('EXT_texture_filter_anisotropic');GLV.aniso=ext?Math.min(8,gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):0;GLV.anisoExt=ext;glResize();return true}
  catch(e){console.log('GL init failed',e);GLWHY='lỗi shader/GPU: '+String(e.message).split('\n')[0].slice(0,90);GLV=null;return false}}
 // Retro look: render at a low fixed height, let the browser scale it up with hard pixels (CSS image-rendering), and cut colours to the 16-colour palette in the shader.
@@ -679,7 +720,7 @@ function glBig(){return WD.real&&(WD.half>1500||WD.cyber)}   // Night City (2.8 
 function glParams(){if(!WD.real)return{nh:720,nc:9,F:3200,fc:40};const nc=WD.half>600?9:5,want=glBig()?WD.half:(WD.half>600?Math.min(WD.half,720):Math.ceil(WD.half/40)*40);return{nh:Math.ceil(want/nc)*nc,nc,F:2600,fc:40}}
 const gcol=(x,y)=>latColour(Math.floor(x/9),Math.floor(y/9));
 // Faceted ground: the cyber map tints each of the two triangles of a 9 m cell by its own amount (0.82 .. 1.18), so the triangles read even on level ground, like the slopes of the Lai Chau map.
-const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,k=0.82+0.36*(h-Math.floor(h));return[col[0]*k,col[1]*k,col[2]*k]};
+const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,f=h-Math.floor(h),water=col[2]>col[0]*1.7&&col[2]>col[1]*1.15,k=water?0.7+0.6*f:0.82+0.36*f;return[col[0]*k,col[1]*k,col[2]*k]};   // water triangles vary more (0.7 .. 1.3)
 // height of the DRAWN surface: bilinear on the same 9 m lattice the tiles use (triangle split matches the mesh)
 function glMeshH(x,y){if(glBig()){const c=9,gx=x/c,gy=y/c,i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j,h00=gridH(i,j),h10=gridH(i+1,j),h01=gridH(i,j+1),h11=gridH(i+1,j+1);return fx>=fy?h00+(h10-h00)*fx+(h11-h10)*fy:h00+(h11-h01)*fx+(h01-h00)*fy}
  const T=GLV.T;if(!T)return terrainH(x,y);const nh=T.nh,c=T.nc,M=T.M;if(x<=-nh||x>=nh||y<=-nh||y>=nh)return terrainH(x,y);
@@ -821,15 +862,23 @@ function glBridge(geo,b){const x=b.x,y=b.y,hw=WD.ROAD_HALF,hl=WD.RIVER_HALF+6.5,
 const GLAMP=[255,214,140],GNEON=[[255,40,160],[20,235,255],[180,60,255],[255,120,30]];
 // Bridge decks. A real bridge is several parallel lanes: drawing each lane as its own ribbon gave a pile of stripes. Instead every over-water lane point is dropped into a 4 m grid of deck
 // cells (x,y -> mean height); each cell becomes one flat square, with a thin edge where there is no neighbour (the rail) and a pier below every ~10th cell that has open water under it.
-function glBridges(ob,inT){if(WD.sea==null)return;const cy=!!WD.cyber,C=4,deck=cy?[62,54,92]:[124,120,112],rail=cy?[128,74,156]:[150,146,138],pier=cy?[40,36,64]:[100,96,90],over=(x,y)=>WD.overSea(x,y);
+function glBridges(ob,inT){if(WD.sea==null)return;const cy=!!WD.cyber,C=4,deck=cy?[74,62,108]:[124,120,112],rail=cy?[150,84,176]:[150,146,138],pier=cy?[40,36,64]:[100,96,90],over=(x,y)=>WD.overSea(x,y);
  const cells=new Map(),key=(i,j)=>i*100003+j;
  for(const r of WD.roads){if(!r.z)continue;const pts=densify(r.p,1.5);for(let n=0;n<pts.length;n++){const q=pts[n];if(inT&&!inT(q[0],q[1]))continue;if(!over(q[0],q[1]))continue;
    const k=Math.min(r.p.length-1.001,n/Math.max(1,pts.length-1)*(r.p.length-1)),i0=Math.floor(k),f=k-i0,z=r.z[i0]*(1-f)+r.z[i0+1]*f,hw=Math.max(3,r.w*0.5);
-   for(let dx=-hw;dx<=hw;dx+=C/2)for(let dy=-hw;dy<=hw;dy+=C/2){const x=q[0]+dx,y=q[1]+dy,ci=Math.floor(x/C),cj=Math.floor(y/C),kk=key(ci,cj),c=cells.get(kk);if(c){c.z=(c.z*c.n+z)/(c.n+1);c.n++}else cells.set(kk,{i:ci,j:cj,z,n:1})}}}
- let nc=0;for(const c of cells.values()){const x0=c.i*C,y0=c.j*C,z=c.z,a=[x0,y0,z],b=[x0+C,y0,z],d=[x0+C,y0+C,z],e=[x0,y0+C,z];{const tone=(h)=>{const q=Math.sin(c.i*12.9898+c.j*78.233+h*37.719)*43758.5453,k=0.82+0.36*(q-Math.floor(q));return[deck[0]*k,deck[1]*k,deck[2]*k]};ob.tri(a,b,d,tone(0));ob.tri(a,d,e,tone(1))}
-  const nb=[[0,-1,a,b],[1,0,b,d],[0,1,d,e],[-1,0,e,a]];for(const [di,dj,p0,p1] of nb){const o=cells.get(key(c.i+di,c.j+dj));if(!o||Math.abs(o.z-z)>6){   // edge: a rail on top and a skirt below
-    ob.quad([p0[0],p0[1],z],[p1[0],p1[1],z],[p1[0],p1[1],z+0.9],[p0[0],p0[1],z+0.9],rail);ob.quad([p0[0],p0[1],z-0.7],[p1[0],p1[1],z-0.7],[p1[0],p1[1],z],[p0[0],p0[1],z],gsc(deck,0.7))}}
-  if((++nc%10)===0){const px=x0+C/2,py=y0+C/2,gz=glMeshH(px,py),w=1.1;if(gz<z-4)glBox3(ob,px-w,py-w,gz-1,px+w,py+w,z-0.6,pier)}}}
+   for(let dx=-hw;dx<=hw;dx+=C/2)for(let dy=-hw;dy<=hw;dy+=C/2){const ci=Math.floor((q[0]+dx)/C),cj=Math.floor((q[1]+dy)/C),kk=key(ci,cj),c=cells.get(kk);if(c){c.s+=z;c.n++}else cells.set(kk,{i:ci,j:cj,s:z,n:1})}}}
+ for(const c of cells.values()){c.z=c.s/c.n}
+ // flyovers: a cell near a much higher cell is dropped if it is the lower one (it is the road UNDER the flyover; that road is drawn on the ground)
+ {const drop=[];for(const c of cells.values())for(const [a,b] of[[1,0],[-1,0],[0,1],[0,-1]]){const o=cells.get(key(c.i+a,c.j+b));if(o&&o.z-c.z>6){drop.push(key(c.i,c.j));break}}for(const k of drop)cells.delete(k)}
+ for(let pass=0;pass<2;pass++){const add=[];const seen=new Set();for(const c of cells.values())for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){const ci=c.i+di,cj=c.j+dj,kk=key(ci,cj);if(cells.has(kk)||seen.has(kk))continue;seen.add(kk);
+   let s2=0,n2=0;for(const [a,b] of[[1,0],[-1,0],[0,1],[0,-1]]){const o=cells.get(key(ci+a,cj+b));if(o){s2+=o.z;n2++}}if(n2>=2)add.push({i:ci,j:cj,z:s2/n2,s:0,n:1})}
+  for(const c of add)cells.set(key(c.i,c.j),c)}   // close the pin-holes between lane points
+ const vz=new Map(),vh=(i,j)=>{const k=key(i,j);let v=vz.get(k);if(v!==undefined)return v;let s2=0,n2=0;for(const [a,b] of[[0,0],[-1,0],[0,-1],[-1,-1]]){const o=cells.get(key(i+a,j+b));if(o){s2+=o.z;n2++}}v=n2?s2/n2:0;{const zs=[];for(const [a2,b2] of[[0,0],[-1,0],[0,-1],[-1,-1]]){const o=cells.get(key(i+a2,j+b2));if(o)zs.push(o.z)}if(zs.length){zs.sort((p,q)=>p-q);const med=zs[zs.length>>1];v=Math.max(med-3,Math.min(med+3,v))}}vz.set(k,v);return v};
+ let nc=0;for(const c of cells.values()){const x0=c.i*C,y0=c.j*C,za=vh(c.i,c.j),zb=vh(c.i+1,c.j),zd=vh(c.i+1,c.j+1),ze=vh(c.i,c.j+1),a=[x0,y0,za],b=[x0+C,y0,zb],d=[x0+C,y0+C,zd],e=[x0,y0+C,ze];
+  {const tone=(h)=>{const q=Math.sin(c.i*12.9898+c.j*78.233+h*37.719)*43758.5453,k=0.9+0.2*(q-Math.floor(q));return[deck[0]*k,deck[1]*k,deck[2]*k]};ob.tri(a,b,d,tone(0));ob.tri(a,d,e,tone(1))}
+  const nb=[[0,-1,a,b],[1,0,b,d],[0,1,d,e],[-1,0,e,a]];for(const [di,dj,p0,p1] of nb){if(cells.has(key(c.i+di,c.j+dj)))continue;   // free edge: a low rail on top and a skirt under it
+   ob.quad([p0[0],p0[1],p0[2]],[p1[0],p1[1],p1[2]],[p1[0],p1[1],p1[2]+0.8],[p0[0],p0[1],p0[2]+0.8],rail);ob.quad([p0[0],p0[1],p0[2]-0.9],[p1[0],p1[1],p1[2]-0.9],[p1[0],p1[1],p1[2]],[p0[0],p0[1],p0[2]],gsc(deck,0.65))}
+  if((++nc%14)===0){const px=x0+C/2,py=y0+C/2,gz=glMeshH(px,py),w=1.1;if(gz<(za+zd)/2-4)glBox3(ob,px-w,py-w,gz-1,px+w,py+w,(za+zd)/2-0.9,pier)}}}
 function glBox3(geo,x0,y0,z0,x1,y1,z1,col){geo.box([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],col)}
 // A street lamp: a grey pole, an arm that reaches over the road, and the lamp head. The pole and arm are ordinary geometry (`ob`, lit like any object, visible by day);
 // the lamp head is emissive (`glow`, drawn in uMode 3) and only shines at night. dirx,diry = unit vector from the pole towards the road.
@@ -906,12 +955,12 @@ function glBuildAtlas(){if(glBig()){GLV.atlas=null;return}const gl=GLV.gl,P=glPa
  if(GLV.tex)gl.deleteTexture(GLV.tex);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,N,N,0,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(gl.TEXTURE_2D);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
  if(GLV.anisoExt)gl.texParameterf(gl.TEXTURE_2D,GLV.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,GLV.aniso);GLV.tex=t;GLV.atlas={x0:Math.floor(-nh/9)*9,y0:Math.floor(-nh/9)*9,N}}
-function glBuildWorld(){if(!GLV)return;glClearTiles();for(const m of['near','far','objs','lin','lamps','ads','pools','sea'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
+function glBuildWorld(){if(!GLV)return;if(GLV.sh)GLV.sh.dirty=true;glClearTiles();for(const m of['near','far','objs','lin','lamps','ads','pools','sea'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
  glBuildTerrain();GLV.sea=glSeaMesh();if(glBig()){glBuildFar();return}glBuildAtlas();const lg=new Geo(60000);glLinear(lg);GLV.lin=glUpload(lg,false);glBuildObjects()}
-function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
+function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;glShadowUpdate(d,now);gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
  const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.uniform3fv(sky.U.uSkyTop,DAYC.top);gl.uniform3fv(sky.U.uSkyMid,DAYC.mid);gl.uniform3fv(sky.U.uSkyLow,DAYC.low);gl.uniform1f(sky.U.uNight,DAYC.night);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
  gl.useProgram(GLV.main.p);const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),f=0.9;   // same camera as the 2D renderer
- gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);gl.uniform4f(U.uRot,cs,sn,CT,ST);
+ gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);{const S=GLV.sh;gl.uniformMatrix4fv(U.uLP,false,S?S.M:new Float32Array(16));gl.uniform3fv(U.uSun,DAYC.sun);gl.uniform1f(U.uShAmt,DAYC.shAmt);gl.uniform1f(U.uShTs,2*SH_R/SH_N);gl.uniform1f(U.uShOn,S&&S.ok?1:0);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,S?S.tex:null);gl.uniform1i(U.uSh,1);gl.activeTexture(gl.TEXTURE0)}gl.uniform4f(U.uRot,cs,sn,CT,ST);
  // screen y = H*CYF - q1/q2*f*H  ->  clip y = (-2*f*q1 ... ) expressed with uProj: x: 2*f*H/W ; clip.y = -2*f*q1/ (1) + (1-2*CYF)*q2
  const aspectX=2*f*H/W,Yoff=1-2*CYF,nr=0.3,fr=14000;   // clip.x = aspectX*rx ; clip.y = 1.8*q1 + Yoff*q2 (see the vertex shader)
  gl.uniform4f(U.uProj,aspectX,Yoff,(fr+nr)/(fr-nr),-2*fr*nr/(fr-nr));gl.uniform3fv(U.uSky,DAYC.low);gl.uniform3fv(U.uLight,DAYC.light);gl.uniform1f(U.uNight,DAYC.night);gl.uniform1f(U.uNeon,WD.cyber?1:0);gl.uniform1i(U.uRetro,RETRO?1:0);
@@ -952,7 +1001,7 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
  glBridges(ob,inT);
  const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
- T.lamps=glUpload(lg,false);T.pools=glUpload(pg,false);T.ads=WD.cyber?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+ if(GLV.sh)GLV.sh.dirty=true;T.lamps=glUpload(lg,false);T.pools=glUpload(pg,false);T.ads=WD.cyber?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
 function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
 function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=4,wanted=[];
