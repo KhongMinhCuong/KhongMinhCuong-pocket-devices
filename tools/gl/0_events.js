@@ -85,7 +85,7 @@ function glCyl(g,x,y,z0,z1,r,col,n){const top=gsc(col,1.12);for(let k=0;k<n;k++)
 
 // ---- "HAPPY BIRTHDAY" greeting on the screen, shown while a birthday event is active and the camera is within 450 m of it. It is HTML, so it needs no font in the 3D scene.
 function evtGreeting(d){let el=document.getElementById('evg');if(!el){el=document.createElement('div');el.id='evg';el.style.cssText='position:fixed;left:50%;top:15%;transform:translateX(-50%);z-index:30;pointer-events:none;font:700 clamp(18px,4.4vw,38px) system-ui;color:#fff;text-shadow:0 0 12px #ff5a8c,0 2px 4px #000;text-align:center;display:none;white-space:pre-line';document.body.appendChild(el)}
- let msg='';for(const ev of evtList())if(ev.type==='birthday'&&evtActive(ev)&&Math.hypot(ev.x-d[0],ev.y-d[1])<450){msg=ev.text||'CHÚC MỪNG SINH NHẬT!';break}
+ let msg='';for(const ev of evtList())if(ev.type==='birthday'&&evtActive(ev)&&Math.hypot(ev.x-d[0],ev.y-d[1])<450){msg=ev.greeting||ev.text||'CHÚC MỪNG SINH NHẬT!';break}
  if(el.textContent!==msg){el.textContent=msg;el.style.display=msg?'block':'none'}}
 
 // ---- scattered decoration: ev.scatter = {radius (m round ev.x,y), houses (0..1 share of buildings), trees (0..1 share of trees)}.
@@ -124,17 +124,45 @@ function evtT(now){return EVT_T_FIX!==null?EVT_T_FIX:now/1000}
 function evtTower(h){return (WD.sites||[]).find(s=>s.kind==='tower'&&Math.hypot(s.x-h.x,s.y-h.y)<3)}
 // a tower named in an active event's "hearts" list: its windows are not lit statically (the heart below lights them)
 let EVT_NOLIT=false;
-function evtHeartSite(b){for(const ev of evtList()){if(!ev.hearts||!evtActive(ev))continue;for(const h of ev.hearts)if(Math.hypot(h.x-b.x,h.y-b.y)<3)return h}return null}
+function evtHeartSite(b){for(const ev of evtList()){if(!evtActive(ev))continue;for(const h of (ev.hearts||[]).concat(ev.texts||[]))if(Math.hypot(h.x-b.x,h.y-b.y)<3)return h}return null}
 
-// ---- HEART OF WINDOWS on the towers: one pink window per heart cell, on both long faces. A dot grows into a small heart, swells to the biggest heart the facade fits, then shrinks to a dot again (period 9 s).
-// The windows are the tower's real window grid (3.2 m apart, 3.4 m per floor), so the heart is made of the same lit windows the building has. Drawn every frame in a small dynamic emissive mesh (night only).
-function glEvDynamic(g,now){const t=evtT(now);for(const ev of evtList()){if(!ev.hearts||!evtActive(ev))continue;for(const h of ev.hearts){const b=evtTower(h);if(!b||Math.hypot(cam.x-b.x,cam.y-b.y)>1100)continue;evtHeart(g,b,t,h)}}}
-function evtHeart(g,b,t,h){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,fl=Math.max(3,b.lv),rows=fl-1,n=Math.max(2,Math.floor((b.w-2)/3.2));let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
- const P=(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w],u0=-hw+1,u1=hw-1,per=h.period||9,ph=(t/per)%1,sz=0.5-0.5*Math.cos(ph*6.2832),cx=(n-1)/2,cy=(rows-1)/2,Rr=Math.max(1,cy/1.125),pulse=0.88+0.12*Math.sin(t*5);
- const col=[Math.floor(255*pulse),Math.floor(64*pulse),Math.floor(112*pulse)];
- for(let r=0;r<rows;r++)for(let i=0;i<n;i++){let lit=Math.abs(i-cx)<=0.5&&Math.abs(r-cy)<=0.5;   // the centre cell is always lit: that is the dot
-  if(!lit&&sz>=0.2){const x=(i-cx)/Rr/sz,y=(r-cy)/Rr/sz+0.125,q=x*x+y*y-1;lit=q*q*q-x*x*y*y*y<=0}   // heart curve (x^2+y^2-1)^3 = x^2 y^3, scaled by sz
-  if(!lit)continue;const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*3.4;for(const v of[-hd-0.12,hd+0.12])g.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+1.7),P(u-0.7,v,w0+1.7),col)}}
+// ---- LIT FACADES (night, dynamic emissive mesh, both long faces of a tower; its own windows are switched off so only these lights show).
+// ev.hearts: [{x,y}]  a heart-shaped RIPPLE: a heart outline one window thick is born in the middle, spreads outwards like a wave and fades; only ONE ring is visible at a time: it lives `life` s (default 4), fades out, and the next is born in the middle (`period` defaults to `life`).
+// ev.texts:  [{x,y,text,color}]  the letters, one lit pixel per lamp (5x7 font, same as the banners).
+// The heart lights the tower's REAL windows (a 1-window-thick outline on the window grid); the letters are finer pixels fitted to the facade.
+function glEvDynamic(g,now){const t=evtT(now);for(const ev of evtList()){if(!evtActive(ev))continue;
+  for(const h of ev.hearts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtHeart(g,b,t,h)}
+  for(const h of ev.texts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtLitText(g,b,t,h)}}}
+function evtFacade(b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,fl=Math.max(3,b.lv),H=fl*3.4;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
+ return{hw,hd,H,P:(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w]}}
+// a lit pixel on both long faces: u across, w up, size sz (m)
+function evtPixel(g,F,u,w,sz,col){const h=sz/2;for(const v of[-F.hd-0.12,F.hd+0.12])g.quad(F.P(u-h,v,w-h),F.P(u+h,v,w-h),F.P(u+h,v,w+h),F.P(u-h,v,w+h),col)}
+// A window of the tower's real grid, lit on both long faces. Columns i = 0..n-1 across, floors r = 0..rows-1 up; the grid is the one glSiteBuilding draws (n=floor((w-2)/3.2), rows=lv-1, 3.4 m per floor).
+function evtGrid(b){const F=evtFacade(b),rows=Math.max(3,b.lv)-1,u0=-F.hw+1,u1=F.hw-1,n=Math.max(2,Math.floor((u1-u0)/3.2));return{F,rows,u0,u1,n}}
+function evtWin(g,G,i,r,col,back){const uu=G.u0+((back?G.n-1-i:i)+0.5)*(G.u1-G.u0)/G.n,w0=1.2+r*3.4,v=back?G.F.hd+0.12:-G.F.hd-0.12;
+ g.quad(G.F.P(uu-0.7,v,w0),G.F.P(uu+0.7,v,w0),G.F.P(uu+0.7,v,w0+1.7),G.F.P(uu-0.7,v,w0+1.7),col)}   // the back face is mirrored so a letter reads correctly from behind too
+// The heart is a hand-made 13 x 11 pattern (the outline below, '#'). Its 28 outline cells are walked in order (EVT_HEART_LOOP, [column,row from the top]); the loop is stretched to the size of the ring and
+// the points are joined by straight diagonal lines, so the edge runs along diagonals like the pattern instead of stair-steps, and the inside is filled (solid heart). The right half is the mirror of the left, so the heart is always symmetric.
+const EVT_HEART_LOOP=[[2,0],[3,0],[4,1],[5,2],[6,3],[7,2],[8,1],[9,0],[10,0],[11,1],[12,2],[12,3],[12,4],[11,5],[10,6],[9,7],[8,8],[7,9],[6,10],[5,9],[4,8],[3,7],[2,6],[1,5],[0,4],[0,3],[0,2],[1,1]];
+function evtLine(a,b){let [x0,y0]=a;const[x1,y1]=b,pts=[],dx=Math.abs(x1-x0),dy=Math.abs(y1-y0),sx=x0<x1?1:-1,sy=y0<y1?1:-1;let e=dx-dy;for(;;){pts.push([x0,y0]);if(x0===x1&&y0===y1)break;const e2=2*e;if(e2>-dy){e-=dy;x0+=sx}if(e2<dx){e+=dx;y0+=sy}}return pts}
+function evtHeart(g,b,t,h){const G=evtGrid(b),n=G.n,rows=G.rows,life=h.life||4,per=h.period||life;
+ // ONE ring at a time: a dot in the middle grows to the size where the heart fills the facade, then fades; the next is born when it is gone.
+ const j=Math.floor(t/per),age=t-j*per;if(age>life)return;const u=age/life,k=0.06+0.94*(1-Math.pow(1-u,1.7)),al=Math.min(1,age*4)*(u<0.55?1:Math.pow(1-(u-0.55)/0.45,1.3));if(al<0.07)return;
+ const half=Math.max(1,Math.round(n/2*k)),hG=Math.max(1,Math.round(Math.min(rows,n*11/13)*k)),y0=Math.floor((rows-hG)/2),col=[Math.floor(255*al),Math.floor(70*al),Math.floor(125*al)];
+ const pts=EVT_HEART_LOOP.map(([c,r])=>{const d=Math.abs(6-c)/6*(half-0.5),X=n/2+(c<6?-1:c>6?1:0)*d;return[Math.round(X-0.5),Math.round(y0+(hG-1)-r*(hG-1)/10)]});   // window i is centred at i+0.5, the axis of the facade is at n/2
+ const lit=new Set();for(let i=0;i<pts.length;i++)for(const [x,y] of evtLine(pts[i],pts[(i+1)%pts.length]))lit.add(y*64+x);
+ for(const key of Array.from(lit)){const y=Math.floor(key/64),x=key%64;lit.add(y*64+(n-1-x))}   // mirror about the axis: exactly symmetric whatever the rounding did
+ // SOLID: flood the outside from the border of the facade (4-neighbour); the diagonal outline is 8-connected so it blocks that flood. Whatever the flood does not reach is inside the heart and lights too.
+ const seen=new Set(),st=[];const K=(i,r)=>(r+1)*64+i+1;for(let r=-1;r<=rows;r++)for(let i=-1;i<=n;i++)if(r===-1||r===rows||i===-1||i===n){seen.add(K(i,r));st.push([i,r])}
+ while(st.length){const [i,r]=st.pop();for(const [di,dr] of[[1,0],[-1,0],[0,1],[0,-1]]){const ii=i+di,rr=r+dr;if(ii<-1||ii>n||rr<-1||rr>rows||seen.has(K(ii,rr))||(ii>=0&&ii<n&&rr>=0&&rr<rows&&lit.has(rr*64+ii)))continue;seen.add(K(ii,rr));st.push([ii,rr])}}
+ for(let r=0;r<rows;r++)for(let i=0;i<n;i++){if(!lit.has(r*64+i)&&seen.has(K(i,r)))continue;for(const back of[false,true])evtWin(g,G,i,r,col,back)}}
+// LETTERS: each lit window is one pixel of the letter. 5-wide font if the facade has the columns (3 letters + 2 gaps = 17), else a 4-wide font (3 letters + 2 gaps = 14).
+const EVF4={K:'1001,1010,1100,1100,1010,1001,1001',M:'1001,1111,1111,1001,1001,1001,1001',C:'0110,1001,1000,1000,1000,1001,0110',P:'1110,1001,1001,1110,1000,1000,1000',T:'1111,0110,0110,0110,0110,0110,0110',D:'1110,1001,1001,1001,1001,1001,1110'};
+function evtLitText(g,b,t,x){const G=evtGrid(b),n=G.n,rows=G.rows,txt=(x.text||'KMC').toUpperCase(),base=x.color||[255,200,90],chars=[...txt];
+ const wide=chars.length*6-1<=n,gw=wide?5:4,total=chars.length*(gw+1)-1,i0=Math.floor((n-total)/2),r0=Math.floor((rows-7)/2);
+ chars.forEach((ch,ci)=>{const rowsBits=wide?(EVF[ch]||EVF[' ']).map(v=>v.toString(2).padStart(5,'0')):(EVF4[ch]||'0000,0000,0000,0000,0000,0000,0000').split(',');
+  for(let r=0;r<7;r++)for(let c=0;c<gw;c++){if(rowsBits[r][c]!=='1')continue;const i=i0+ci*(gw+1)+c,rr=r0+(6-r);if(i<0||i>=n||rr<0||rr>=rows)continue;
+   const sh=0.86+0.14*Math.sin(t*3+i*0.9+rr*1.7),col=[Math.min(255,base[0]*sh),Math.min(255,base[1]*sh),Math.min(255,base[2]*sh)];for(const back of[false,true])evtWin(g,G,i,rr,col,back)}})}
 
 // ---- FIREWORKS: `salvo` rockets per period (default 3), all inside the burst area `spread` (a disc of 40 m radius = about a quarter of the square), each with its own offset in time so they do not all fire together.
 // ---- FIREWORKS (2D canvas, drawn over the 3D scene). ev.fireworks = {x,y (centre of the square the bursts happen over), spread (m round it, default 40), above (m above the roof of the tallest "hearts" tower, default 12), period (s between bursts, default 1.25)}.
