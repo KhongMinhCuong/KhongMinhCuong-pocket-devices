@@ -698,7 +698,8 @@ function evtHeartSite(b){for(const ev of evtList()){if(!evtActive(ev))continue;f
 // ev.hearts: [{x,y}]  a heart-shaped RIPPLE: a heart outline one window thick is born in the middle, spreads outwards like a wave and fades; only ONE ring is visible at a time: it lives `life` s (default 4), fades out, and the next is born in the middle (`period` defaults to `life`).
 // ev.texts:  [{x,y,text,color}]  the letters, one lit pixel per lamp (5x7 font, same as the banners).
 // The heart lights the tower's REAL windows (a 1-window-thick outline on the window grid); the letters are finer pixels fitted to the facade.
-function glEvDynamic(g,now){const t=evtT(now);for(const ev of evtList()){if(!evtActive(ev))continue;
+function glEvDynamic(g,now,pg){const t=evtT(now);for(const ev of evtList()){if(!evtActive(ev))continue;
+  if(ev.lakes)evtLakes(g,ev,t,pg);
   for(const h of ev.hearts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtHeart(g,b,t,h)}
   for(const h of ev.texts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtLitText(g,b,t,h)}}}
 function evtFacade(b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,fl=Math.max(3,b.lv),H=fl*3.4;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
@@ -768,6 +769,50 @@ function evtBangScan(now){if(EVT_T_FIX!==null)return;const evs=evtList().filter(
    const r=k=>{const h=Math.sin((i*13.17+k*7.31+ev.x)*12.9898+(ev.y+k)*78.233)*43758.5453;return h-Math.floor(h)},ang=r(1)*6.2832,rad=Math.sqrt(r(2))*spread,bx=fx0+Math.cos(ang)*rad,by=fy0+Math.sin(ang)*rad,zz=zc+(r(5)-0.5)*7,lv=evtBangLevel(bx,by,zz);
    if(lv>0.04&&nowMs-EVT_BANG_LAST>60){EVT_BANG_LAST=nowMs;const dl=Math.min(2000,Math.hypot(cam.x-bx,cam.y-by)/340*1000)-(a-0.8)*1000;setTimeout(()=>evtBang(lv),Math.max(0,dl))}}}
  if(EVT_BANG_SEEN.size>60)for(const [k,v] of EVT_BANG_SEEN)if(nowMs-v>8000)EVT_BANG_SEEN.delete(k)}
+
+// ---- LAKE LIGHTS: ev.lakes = [{lake:<index in the map's lakes list>, boats:N, lanterns:M, height:m}]. Little paper boats glow on the water, sky lanterns (den troi) rise slowly above it; `height` = how far a lantern climbs above the lake (default 28 m, well below the fireworks).
+// Both are placed deterministically inside the lake polygon (never near the shore), move a little with the time, and are drawn in the same dynamic emissive mesh as the facades (night only).
+// The positions of one lake are worked out once and kept (EVT_LAKE_CACHE); a boat or lantern is only a few triangles.
+const EVT_LAKE_CACHE=new Map();
+function evtLakePoints(lk,idx,nBoat,nLan){const key=idx+':'+nBoat+':'+nLan;let c=EVT_LAKE_CACHE.get(key);if(c&&c.wd===WD)return c;
+ const pts=[];let tries=0;const rnd=(k)=>{const h=Math.sin((idx*131+k)*12.9898)*43758.5453;return h-Math.floor(h)};
+ const shore=(x,y)=>{let b=1e9;const P=lk.p;for(let i=0;i<P.length;i++){const a=P[i],q=P[(i+1)%P.length],dx=q[0]-a[0],dy=q[1]-a[1],L=dx*dx+dy*dy,t=L?Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/L)):0;b=Math.min(b,Math.hypot(x-(a[0]+t*dx),y-(a[1]+t*dy)))}return b};
+ const want=nBoat+nLan;for(let k=0;pts.length<want&&tries<20000;k++,tries++){const x=lk.x0+rnd(k*2+1)*(lk.x1-lk.x0),y=lk.y0+rnd(k*2+2)*(lk.y1-lk.y0);if(WD.lakeAt(x,y)!==lk)continue;if(shore(x,y)<18)continue;
+  let far=true;for(const q of pts)if(Math.hypot(q[0]-x,q[1]-y)<13){far=false;break}if(far)pts.push([x,y,rnd(k*7+3)])}
+ c={wd:WD,boats:pts.slice(0,nBoat),lanterns:pts.slice(nBoat)};EVT_LAKE_CACHE.set(key,c);return c}
+// a paper boat: a flat hull (long thin boat shape, upturned ends), a folded sail and a small warm light inside. Everything glows.
+function evtBoat(g,x,y,z,yaw,t,ph,col){const c=Math.cos(yaw),s=Math.sin(yaw),P=(u,v,w)=>[x+u*c-v*s,y+u*s+v*c,z+w],bob=0.12*Math.sin(t*1.3+ph*9),L=3.6,Wd=1.4,hull=[Math.min(255,col[0]*0.9+30),Math.min(255,col[1]*0.9+30),Math.min(255,col[2]*0.9+30)],inner=[255,220,140];
+ const w0=bob+0.1,up=1.5+bob;   // the keel is at the water line, the two ends sit higher
+ g.quad(P(-L,-Wd*0.2,w0+up),P(-L*0.4,-Wd,w0),P(L*0.4,-Wd,w0),P(L,-Wd*0.2,w0+up),hull);g.quad(P(-L,Wd*0.2,w0+up),P(-L*0.4,Wd,w0),P(L*0.4,Wd,w0),P(L,Wd*0.2,w0+up),gsc(hull,0.8));   // two hull sides
+ g.quad(P(-L*0.4,-Wd,w0),P(L*0.4,-Wd,w0),P(L*0.4,Wd,w0),P(-L*0.4,Wd,w0),gsc(hull,0.7));   // the bottom
+ g.tri(P(-L*0.9,0,w0+up*0.7),P(L*0.9,0,w0+up*0.7),P(0,0,w0+3.8),gsc(hull,1.1));g.tri(P(L*0.9,0,w0+up*0.7),P(-L*0.9,0,w0+up*0.7),P(0,0,w0+3.8),gsc(hull,1.1));   // the sail, seen from both sides
+ const f=0.7+0.3*Math.sin(t*5+ph*20),h=0.4;g.quad(P(-h,-h,w0+0.7),P(h,-h,w0+0.7),P(h,h,w0+0.7),P(-h,h,w0+0.7),[Math.min(255,inner[0]*f),Math.min(255,inner[1]*f),Math.min(255,inner[2]*f)])}
+// a SKY LANTERN (den troi / Khong Minh): a tapered paper bag, wider at the top, glowing warm orange, with a small flame under the open bottom. It rises slowly from the water and drifts with the wind,
+// fading in near the water and out near the top, then starts again. u = progress 0..1 of one climb; H = how high it climbs above the lake (m).
+function evtSkyLantern(g,x,y,z0,H,t,ph,col){const P=70+ph*50,u=((t/P)+ph)%1,k=Math.min(1,0.45+u/0.08*0.55,(1-u)/0.2);if(k<=0.02)return;   // a lantern is already warm when it leaves the water (>=45% light), then fades out at the top
+ const X=x+u*22+Math.sin(t*0.35+ph*9)*1.2,Y=y+u*9+Math.cos(t*0.29+ph*7)*1.2,Z=z0+4+u*H+Math.sin(t*0.9+ph*5)*0.25;   // wind: 22 m east and 9 m north over one climb
+ const hb=0.75,ht=1.25,h=3.2,sp=0.07*Math.sin(t*1.7+ph*11),pan=[col,[Math.min(255,col[0]*0.8+20),Math.min(255,col[1]*0.75+15),Math.min(255,col[2]*0.7+5)]],
+  bk=(c,f)=>[c[0]*f*k,c[1]*f*k,c[2]*f*k];
+ const B=[[X-hb,Y-hb,Z],[X+hb,Y-hb,Z],[X+hb,Y+hb,Z],[X-hb,Y+hb,Z]],T=[[X-ht,Y-ht,Z+h],[X+ht,Y-ht,Z+h],[X+ht,Y+ht,Z+h],[X-ht,Y+ht,Z+h]];
+ for(let i=0;i<4;i++){const j=(i+1)&3,c=bk(pan[i&1],0.95+0.1*(i&1));g.quad(B[i],B[j],T[j],T[i],c);g.quad(B[j],B[i],T[i],T[j],c)}   // four paper sides (both faces)
+ g.quad(T[0],T[1],T[2],T[3],bk(pan[0],0.8));g.quad(T[3],T[2],T[1],T[0],bk(pan[0],0.8));   // the closed top
+ for(let i=0;i<4;i++){const j=(i+1)&3,mx=(B[i][0]+B[j][0])/2,my=(B[i][1]+B[j][1])/2,tx=(T[i][0]+T[j][0])/2,ty=(T[i][1]+T[j][1])/2;g.tri([mx,my,Z+0.3],[tx*0.35+mx*0.65,ty*0.35+my*0.65,Z+h*0.55],[mx*0.55+X*0.45,my*0.55+Y*0.45,Z+0.3],bk([255,226,150],0.9))}   // the lit inside shows as a bright patch on each side
+ const f=0.8+0.2*Math.sin(t*9+ph*30)+sp,fw=0.22,fh=0.8*f;g.tri([X-fw,Y,Z-0.1],[X+fw,Y,Z-0.1],[X,Y,Z+fh],bk([255,250,210],1));g.tri([X,Y-fw,Z-0.1],[X,Y+fw,Z-0.1],[X,Y,Z+fh],bk([255,250,210],1))}   // the flame
+const LANT_COL=[[255,150,45],[255,170,60],[255,135,40],[255,185,80],[250,120,55]];
+const LAKE_COL=[[255,120,160],[255,190,80],[120,200,255],[190,140,255],[130,235,160]];
+// GLOW (additive, drawn with the same pass as the street-lamp pools): a disc fanned from the centre: bright in the middle, black at the rim, so it blends into the water instead of showing an edge.
+function evtGlowDisc(pg,x,y,z,r,col,n){const c0=col,c1=[0,0,0];for(let k=0;k<n;k++){const a0=k/n*6.2832,a1=(k+1)/n*6.2832,A=[x+Math.cos(a0)*r,y+Math.sin(a0)*r,z],B=[x+Math.cos(a1)*r,y+Math.sin(a1)*r,z];
+  // a triangle with 3 different vertex colours is not possible in this mesh (one colour per triangle), so the disc is drawn as 3 rings, each darker towards the rim
+  }
+ for(let ring=0;ring<3;ring++){const r0=ring/3*r,r1=(ring+1)/3*r,f=Math.pow(1-(ring+0.5)/3,1.6),cc=[col[0]*f,col[1]*f,col[2]*f];
+  for(let k=0;k<n;k++){const a0=k/n*6.2832,a1=(k+1)/n*6.2832,P=(rr,a)=>[x+Math.cos(a)*rr,y+Math.sin(a)*rr,z];if(ring===0)pg.tri([x,y,z],P(r1,a0),P(r1,a1),cc);else pg.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),cc)}}}
+function evtLakes(g,ev,t,pg){for(const L of ev.lakes||[]){const lk=WD.lakes[L.lake];if(!lk)continue;const nB=L.boats===undefined?8:L.boats,nL=L.lanterns===undefined?14:L.lanterns,pts=evtLakePoints(lk,L.lake,nB,nL),H=L.height===undefined?28:L.height;
+  if(Math.hypot(cam.x-(lk.x0+lk.x1)/2,cam.y-(lk.y0+lk.y1)/2)>(lk.x1-lk.x0+lk.y1-lk.y0)/2+900)continue;
+  pts.boats.forEach((q,i)=>{const x=q[0]+Math.sin(t*0.07+q[2]*9)*3,y=q[1]+Math.cos(t*0.06+q[2]*7)*3;evtBoat(g,x,y,lk.lv,q[2]*6.28+Math.sin(t*0.1+q[2]*4)*0.3,t,q[2],LAKE_COL[i%LAKE_COL.length]);if(pg){const cc=LAKE_COL[i%LAKE_COL.length],f=0.55+0.15*Math.sin(t*5+q[2]*20);evtGlowDisc(pg,x,y,lk.lv+0.12,10,[cc[0]*0.7*f,cc[1]*0.7*f,cc[2]*0.7*f],14)}});   // a coloured pool of light round each boat
+  pts.lanterns.forEach((q,i)=>{evtSkyLantern(g,q[0],q[1],lk.lv,H,t,q[2],LANT_COL[i%LANT_COL.length]);if(pg){const P=70+q[2]*50,u=((t/P)+q[2])%1,k=Math.min(1,0.45+u/0.08*0.55,(1-u)/0.2);if(k>0.05){const X=q[0]+u*22,Y=q[1]+u*9,Z=lk.lv+4+u*H,hh=Math.max(0,1-(Z-lk.lv)/(H+14)),f=0.5*k*hh;   // a warm pool on the water straight below a lantern: smaller and fainter the higher it climbs
+    evtGlowDisc(pg,X,Y,lk.lv+0.12,8+14*hh,[255*0.55*f,175*0.55*f,70*0.55*f],14);
+    // the halo round the lantern in the air (the look of the approved picture): two flat discs of 8 sides facing the camera, the inner bright, the outer twice as wide and half as bright. Hard polygon edges on purpose.
+    const ca=Math.atan2(cam.y-Y,cam.x-X),R=3.2,hz=Z+1.6,ux=-Math.sin(ca),uy=Math.cos(ca),hf=0.28*k;for(let r2=0;r2<2;r2++){const rr=R*(1+r2*0.9),ff=hf*(r2?0.45:1),cc2=[255*ff,170*ff,60*ff];for(let a=0;a<8;a++){const a0=a/8*6.2832,a1=(a+1)/8*6.2832,P=(ang)=>[X+ux*Math.cos(ang)*rr,Y+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pg.tri([X,Y,hz],P(a0),P(a1),cc2)}}}}})}}
 
 // Night City has 4584 vehicle lanes, most of them 3 m apart and parallel: drawn as separate strips they pile up into a 200k-triangle mess. glLaneDup(pts) is true when most of a lane lies within
 // 5 m of a lane that was already drawn in this build (a 6 m grid remembers where strips have been), so it is skipped. The first lane of a street wins.
@@ -893,7 +938,7 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  if(uNight>0.){
   vec3 sd=floor(vec3((vW.x+vW.y)*0.55,(vW.x-vW.y)*0.55,vW.z/3.4));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
   float side=1.-smoothstep(0.35,0.7,abs(n.z));
-  if(uMode==2&&uNeon>0.&&vFl>0.5){   // cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
+  if(false){   // (the shader no longer paints a window grid on cyber towers: their windows are real quads, lit by emissive quads, see glCyberTower0) cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
    // (the cross product of the normal with up), so a wall at any angle has a straight grid - the old (x+y, x-y) grid was only right for walls at 45 degrees.
    vec2 ax=normalize(vec2(-n.y,n.x));float u=dot(vW.xy,ax);float fl=vW.z/3.4;vec2 gc=vec2(floor(u/2.6),floor(fl));
    float cell=fract(sin(dot(vec3(gc,floor(dot(vW.xy,vec2(.17,.31)))),vec3(12.9898,78.233,37.719)))*43758.5453),c2=fract(cell*57.31);
@@ -956,7 +1001,8 @@ function glBig(){return WD.real&&(WD.half>1500||WD.cyber)}   // Night City (2.8 
 function glParams(){if(!WD.real)return{nh:720,nc:9,F:3200,fc:40};const nc=WD.half>600?9:5,want=glBig()?WD.half:(WD.half>600?Math.min(WD.half,720):Math.ceil(WD.half/40)*40);return{nh:Math.ceil(want/nc)*nc,nc,F:2600,fc:40}}
 const gcol=(x,y)=>latColour(Math.floor(x/9),Math.floor(y/9));
 // Faceted ground: the cyber map tints each of the two triangles of a 9 m cell by its own amount (0.82 .. 1.18), so the triangles read even on level ground, like the slopes of the Lai Chau map.
-const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,f=h-Math.floor(h),water=col[2]>col[0]*1.7&&col[2]>col[1]*1.15,k=water?0.7+0.6*f:0.82+0.36*f;return[col[0]*k,col[1]*k,col[2]*k]};   // water triangles vary more (0.7 .. 1.3)
+const gfac=(col,x,y,half)=>{if(!WD.cyber)return col;if(col[2]>col[0]*1.7&&col[2]>col[1]*1.15)return col;   // WATER keeps its own flat colour: no per-triangle tint
+ const h=Math.sin((Math.floor(x/9)*12.9898+Math.floor(y/9)*78.233+half*37.719))*43758.5453,f=h-Math.floor(h),k=0.82+0.36*f;return[col[0]*k,col[1]*k,col[2]*k]};
 // height of the DRAWN surface: bilinear on the same 9 m lattice the tiles use (triangle split matches the mesh)
 function glMeshH(x,y){if(glBig()){const c=9,gx=x/c,gy=y/c,i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j,h00=gridH(i,j),h10=gridH(i+1,j),h01=gridH(i,j+1),h11=gridH(i+1,j+1);return fx>=fy?h00+(h10-h00)*fx+(h11-h10)*fy:h00+(h11-h01)*fx+(h01-h00)*fy}
  const T=GLV.T;if(!T)return terrainH(x,y);const nh=T.nh,c=T.nc,M=T.M;if(x<=-nh||x>=nh||y<=-nh||y>=nh)return terrainH(x,y);
@@ -1027,6 +1073,7 @@ let WLG=null;
 function glWinLit(P,u0,u1,v,w0,w1,sg){if(!WLG||EVT_NOLIT)return;const a=P(u0,v,w0),hs=Math.sin(a[0]*12.9898+a[1]*78.233+a[2]*37.719)*43758.5453,f=hs-Math.floor(hs);if(f>0.55)return;
  const vv=v+sg*0.05,k=0.72+0.28*((f*7.3)%1),col=[Math.floor(255*k),Math.floor(205*k),Math.floor(120*k)];WLG.quad(P(u0,vv,w0),P(u1,vv,w0),P(u1,vv,w1),P(u0,vv,w1),col)}
 function glCyberTower(geo,h,ad){geo.flag=255;try{glCyberTower0(geo,h,ad)}finally{geo.flag=0}}
+const WIN_NEAR=260;let WIN_REF=[1e9,1e9];   // WIN_REF: where the drone is when a tile is built (set by glTileUpdate)
 function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],T=Math.max(6,h.top||h.lv*3.2),k=Math.floor(h.wall*5)%5,wall=GCY[k],edge=[wall[0]*0.55,wall[1]*0.55,wall[2]*0.55];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
@@ -1037,7 +1084,18 @@ function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.
  // glass bands on all four faces: horizontal strips every 3.4 m, painted slightly off the wall (they carry the window glow at night through the shader)
  if(ad&&T>50&&Math.max(h.w,h.d)>11&&WD.hash2(Math.floor(h.x),Math.floor(h.y),67)<0.4){glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4),t1,pod);if(h.d>20&&WD.hash2(Math.floor(h.x),Math.floor(h.y),79)<0.4)glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4)+2,t1,pod)}
  const g=GCYG[k%3],rows=GLOW_BUDGET.lite?Math.min(6,Math.floor((t1-pod)/22)):Math.min(14,Math.floor((t1-pod)/10));const bandH=GLOW_BUDGET.lite?22:10;for(let r=0;r<rows;r++){const w0=pod+1.0+r*bandH,w1=w0+3.6; /* one band per 2 floors (6.8 m), at most 24 bands: a 300 m tower used to get 60 bands */for(const [u0,v0,u1,v1,nu,nv] of[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]]){
-   const o=0.06;geo.quad(P(u0*0.92+nu*o,v0*0.92+nv*o+(nv?nv*o:0),w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w1),P(u0*0.92+nu*o,v0*0.92+nv*o,w1),g)}}}
+   const o=0.06;geo.quad(P(u0*0.92+nu*o,v0*0.92+nv*o+(nv?nv*o:0),w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w1),P(u0*0.92+nu*o,v0*0.92+nv*o,w1),g)}}
+ // REAL WINDOWS, like the Lai Chau houses: every 3.4 m up the shaft and every 3.2 m across each face, a window 1.4 m wide and 1.7 m tall, drawn dark (glass) in the solid mesh.
+ // The ones that are lit at night (about 4 in 10, decided by a hash of the window) get a warm emissive quad on the very same spot (glWinLit), so a light is always inside a window.
+ // `step` thins the rows on the tallest towers: one floor in 2 above 120 m, one in 3 above 220 m, so a 300 m tower does not need 90 floors of windows.
+ // Cost control: windows are only built for a tower within WIN_NEAR (260 m) of the drone when its tile is built, on the lower 60 m only (above that the windows are too small to see and the shader-free emissive bands carry the look),
+ // and one floor in 2 (one in 3 on towers over 120 m). A tile is rebuilt when the drone comes near, so the windows appear as the drone approaches.
+ const nearWin=Math.hypot(h.x-(WIN_REF[0]),h.y-(WIN_REF[1]))<WIN_NEAR,wTop=Math.min(t1-0.5,pod+60),stepF=(T>120?3:2),faces=[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]],glassC=[[40,58,78],[46,60,74],[38,52,70],[52,66,84]];
+ for(let fi=0;fi<4;fi++){const [u0,v0,u1,v1,nu,nv]=faces[fi],L=Math.hypot(u1-u0,v1-v0),ncol=Math.max(1,Math.floor((L-1.6)/3.2)),ex=(u1-u0)/L,ey=(v1-v0)/L,off=0.05;
+  if(nearWin)for(let fl=0;fl*3.4*stepF+pod+1.0+1.7<wTop;fl++){const w0=pod+1.0+fl*3.4*stepF;for(let ci=0;ci<ncol;ci++){const t=(ci+0.5)*L/ncol,cx=u0+ex*t+nu*off,cy=v0+ey*t+nv*off,hwd=0.7,a=[cx-ex*hwd,cy-ey*hwd],b=[cx+ex*hwd,cy+ey*hwd];
+   const gcl=glassC[(fl+ci+fi)&3];geo.quad(P(a[0],a[1],w0),P(b[0],b[1],w0),P(b[0],b[1],w0+1.7),P(a[0],a[1],w0+1.7),gcl);
+   if(WLG&&!EVT_NOLIT){const hs=Math.sin((Math.floor(h.x)*12.9898+Math.floor(h.y)*78.233+fi*37.719+fl*4.131+ci*9.17))*43758.5453,f=hs-Math.floor(hs);if(f<0.4){const k2=0.7+0.3*((f*9.3)%1),o2=0.03,wa=[cx+nu*o2-ex*hwd,cy+nv*o2-ey*hwd],wb=[cx+nu*o2+ex*hwd,cy+nv*o2+ey*hwd];
+    WLG.quad(P(wa[0],wa[1],w0),P(wb[0],wb[1],w0),P(wb[0],wb[1],w0+1.7),P(wa[0],wa[1],w0+1.7),[Math.floor(255*k2),Math.floor(210*k2),Math.floor(125*k2)])}}}}}}
 function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,ty=h.ty===undefined?-1:h.ty;
  let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],wall=GWALL[Math.floor(h.wall*4)%4],roof=GROOF[Math.floor(h.roof*4)%4];
@@ -1145,9 +1203,11 @@ function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0
  glBox3(glow,ax-0.1,ay-0.1,z+H-0.16,ax+0.1,ay+0.1,z+H-0.08,GLAMP);                                            // a tiny soft-yellow bulb under the housing
  // The light on the ground: soft yellow, ADDED to whatever is below (road, verge, grass), so it lights the road itself. It sits 0.5 m above the terrain: above the road ribbons (0.10 .. 0.26 m),
  // below the drone. 3 rings, bright in the middle, fading to nothing at the edge.
- const R=10,rings=[[0,0.45,[64,50,22]],[0.45,1,[22,17,8]]];
+ const R=10,rings=[[0,0.45,[84,66,28]],[0.45,1,[30,23,10]]];
  for(const [r0,r1,col] of rings){for(let i=0;i<10;i++){const a0=i/10*6.2832,a1=(i+1)/10*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
-   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}}
+   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}
+ // HALO round the lamp head, the same look as the lantern halo: two crossed upright discs (so it reads from any side without following the camera), 8 sides, the inner one bright and the outer twice as wide and half as bright.
+ const hz=z+H-0.1;for(const [ux,uy] of[[1,0],[0,1]])for(let r2=0;r2<2;r2++){const rr=1.9*(1+r2*0.9),ff=r2?0.045:0.1,cc=[255*ff,176*ff,64*ff];for(let i=0;i<8;i++){const a0=i/8*6.2832,a1=(i+1)/8*6.2832,P=(ang)=>[ax+ux*Math.cos(ang)*rr,ay+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pool.tri([ax,ay,hz],P(a0),P(a1),cc)}}}
 const GLAMPS=new Map();let GLAMPS_WD=null;
 function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<(WD.cyber?34:20))return false}
  const k=cx*100003+cy;let a=GLAMPS.get(k);if(!a){a=[];GLAMPS.set(k,a)}a.push([x,y]);return true}
@@ -1219,7 +1279,8 @@ function glRender(d,now,W0,H0){dayUpdate(now);{const sg=evtSig();if(EVT_SIG!==nu
  gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
  gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.wins)glDraw(GLV.wins);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
  if(GLV.sea){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.uniform1i(U.uMode,6);glDraw(GLV.sea);gl.depthMask(true);gl.disable(gl.BLEND)}
- if(DAYC.night>0.02&&typeof glEvDynamic==='function'){const g3=GLV.evGeo||(GLV.evGeo=new Geo(4000));g3.n=0;glEvDynamic(g3,now);if(g3.n){GLV.evMesh=glUpload(g3,true,GLV.evMesh);gl.uniform1i(U.uMode,3);glDraw(GLV.evMesh)}}   // the heart of lit windows (night)
+ if(DAYC.night>0.02&&typeof glEvDynamic==='function'){const g3=GLV.evGeo||(GLV.evGeo=new Geo(4000)),g4=GLV.evGlow||(GLV.evGlow=new Geo(4000));g3.n=0;g4.n=0;glEvDynamic(g3,now,g4);if(g3.n){GLV.evMesh=glUpload(g3,true,GLV.evMesh);gl.uniform1i(U.uMode,3);glDraw(GLV.evMesh)}
+  if(g4.n){GLV.evGlowMesh=glUpload(g4,true,GLV.evGlowMesh);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);glDraw(GLV.evGlowMesh);gl.depthMask(true);gl.disable(gl.BLEND)}}   // the heart of lit windows (night)
  const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));if(PX&&typeof glSaucer==='function')for(let i=0;i<3;i++)if(PX.T[i])glSaucer(g2,PX.T[i],i,now);GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
  return true}
 
@@ -1229,7 +1290,12 @@ const TILES=new Map();let TILE_FAR=null,tileQueue=[],tileLast='';
 function tileKey(i,j){return i+','+j}
 function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo=new Geo(n*n*6+n*24);
  const H=(a,b)=>glMeshH(x0+a*c,y0+b*c);
- for(let b=0;b<n;b++)for(let a=0;a<n;a++){const X=x0+a*c,Y=y0+b*c,col=gcol(X+c/2,Y+c/2),p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,gfac(col,X,Y,0));geo.tri(p,r,t,gfac(col,X,Y,1))}
+ // Flat water is one block, like a lake of the Lai Chau map: a run of neighbouring water cells in a row (all corners at the water level) is drawn as ONE rectangle, not as 2 triangles per 9 m cell.
+ const isW=col=>col[2]>col[0]*1.7&&col[2]>col[1]*1.15,flat=(a,b)=>{const h=H(a,b);return Math.abs(H(a+1,b)-h)<0.02&&Math.abs(H(a,b+1)-h)<0.02&&Math.abs(H(a+1,b+1)-h)<0.02},cols=[];
+ for(let b=0;b<n;b++){cols.push([]);for(let a=0;a<n;a++)cols[b].push(gcol(x0+a*c+c/2,y0+b*c+c/2))}
+ for(let b=0;b<n;b++){let a=0;while(a<n){const X=x0+a*c,Y=y0+b*c,col=cols[b][a];
+   if(isW(col)&&flat(a,b)){let e=a+1;while(e<n&&isW(cols[b][e])&&flat(e,b)&&Math.abs(H(e,b)-H(a,b))<0.02)e++;const z=H(a,b);geo.quad([X,Y,z],[x0+e*c,Y,z],[x0+e*c,Y+c,z],[X,Y+c,z],col);a=e;continue}   // one rectangle for the whole run
+   const p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,gfac(col,X,Y,0));geo.tri(p,r,t,gfac(col,X,Y,1));a++}}
  const sk=(ax,ay,az,bx,by,bz,col)=>geo.quad([ax,ay,az],[bx,by,bz],[bx,by,bz-14],[ax,ay,az-14],col);   // skirt: hides hairlines between neighbouring tiles
  for(let k=0;k<n;k++){const X=x0+k*c;sk(X,y0,H(k,0),X+c,y0,H(k+1,0),gcol(X+c/2,y0+c/2));sk(X,y0+TILE,H(k,n),X+c,y0+TILE,H(k+1,n),gcol(X+c/2,y0+TILE-c/2));
   const Y=y0+k*c;sk(x0,Y,H(0,k),x0,Y+c,H(0,k+1),gcol(x0+c/2,Y+c/2));sk(x0+TILE,Y,H(n,k),x0+TILE,Y+c,H(n,k+1),gcol(x0+TILE-c/2,Y+c/2))}
@@ -1255,7 +1321,7 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  T.lamps=null;T.wins=wlg.n?glUpload(wlg,false):null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
 function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.wins)glFree(T.wins);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
-function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
+function glTileUpdate(d){WIN_REF=[d[0],d[1]];const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
  for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>(WD.cyber?800:1300))continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}
  wanted.sort((a,b)=>a[0]-b[0]);for(const [dd,i,j] of wanted)if(!TILES.has(tileKey(i,j))){glBuildTile(i,j);break}
  for(const [k,T] of TILES){const dd=Math.hypot((T.i+0.5)*TILE-d[0],(T.j+0.5)*TILE-d[1]);if(dd>(WD.cyber?1200:1900)){glFreeTile(T);TILES.delete(k)}}}

@@ -50,7 +50,7 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  if(uNight>0.){
   vec3 sd=floor(vec3((vW.x+vW.y)*0.55,(vW.x-vW.y)*0.55,vW.z/3.4));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
   float side=1.-smoothstep(0.35,0.7,abs(n.z));
-  if(uMode==2&&uNeon>0.&&vFl>0.5){   // cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
+  if(false){   // (the shader no longer paints a window grid on cyber towers: their windows are real quads, lit by emissive quads, see glCyberTower0) cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
    // (the cross product of the normal with up), so a wall at any angle has a straight grid - the old (x+y, x-y) grid was only right for walls at 45 degrees.
    vec2 ax=normalize(vec2(-n.y,n.x));float u=dot(vW.xy,ax);float fl=vW.z/3.4;vec2 gc=vec2(floor(u/2.6),floor(fl));
    float cell=fract(sin(dot(vec3(gc,floor(dot(vW.xy,vec2(.17,.31)))),vec3(12.9898,78.233,37.719)))*43758.5453),c2=fract(cell*57.31);

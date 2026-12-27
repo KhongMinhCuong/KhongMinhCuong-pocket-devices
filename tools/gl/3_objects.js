@@ -15,6 +15,7 @@ let WLG=null;
 function glWinLit(P,u0,u1,v,w0,w1,sg){if(!WLG||EVT_NOLIT)return;const a=P(u0,v,w0),hs=Math.sin(a[0]*12.9898+a[1]*78.233+a[2]*37.719)*43758.5453,f=hs-Math.floor(hs);if(f>0.55)return;
  const vv=v+sg*0.05,k=0.72+0.28*((f*7.3)%1),col=[Math.floor(255*k),Math.floor(205*k),Math.floor(120*k)];WLG.quad(P(u0,vv,w0),P(u1,vv,w0),P(u1,vv,w1),P(u0,vv,w1),col)}
 function glCyberTower(geo,h,ad){geo.flag=255;try{glCyberTower0(geo,h,ad)}finally{geo.flag=0}}
+const WIN_NEAR=260;let WIN_REF=[1e9,1e9];   // WIN_REF: where the drone is when a tile is built (set by glTileUpdate)
 function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],T=Math.max(6,h.top||h.lv*3.2),k=Math.floor(h.wall*5)%5,wall=GCY[k],edge=[wall[0]*0.55,wall[1]*0.55,wall[2]*0.55];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
@@ -25,7 +26,18 @@ function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.
  // glass bands on all four faces: horizontal strips every 3.4 m, painted slightly off the wall (they carry the window glow at night through the shader)
  if(ad&&T>50&&Math.max(h.w,h.d)>11&&WD.hash2(Math.floor(h.x),Math.floor(h.y),67)<0.4){glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4),t1,pod);if(h.d>20&&WD.hash2(Math.floor(h.x),Math.floor(h.y),79)<0.4)glBillboard(geo,ad,h,Math.floor(WD.hash2(Math.floor(h.x),Math.floor(h.y),73)*4)+2,t1,pod)}
  const g=GCYG[k%3],rows=GLOW_BUDGET.lite?Math.min(6,Math.floor((t1-pod)/22)):Math.min(14,Math.floor((t1-pod)/10));const bandH=GLOW_BUDGET.lite?22:10;for(let r=0;r<rows;r++){const w0=pod+1.0+r*bandH,w1=w0+3.6; /* one band per 2 floors (6.8 m), at most 24 bands: a 300 m tower used to get 60 bands */for(const [u0,v0,u1,v1,nu,nv] of[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]]){
-   const o=0.06;geo.quad(P(u0*0.92+nu*o,v0*0.92+nv*o+(nv?nv*o:0),w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w1),P(u0*0.92+nu*o,v0*0.92+nv*o,w1),g)}}}
+   const o=0.06;geo.quad(P(u0*0.92+nu*o,v0*0.92+nv*o+(nv?nv*o:0),w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w0),P(u1*0.92+nu*o,v1*0.92+nv*o,w1),P(u0*0.92+nu*o,v0*0.92+nv*o,w1),g)}}
+ // REAL WINDOWS, like the Lai Chau houses: every 3.4 m up the shaft and every 3.2 m across each face, a window 1.4 m wide and 1.7 m tall, drawn dark (glass) in the solid mesh.
+ // The ones that are lit at night (about 4 in 10, decided by a hash of the window) get a warm emissive quad on the very same spot (glWinLit), so a light is always inside a window.
+ // `step` thins the rows on the tallest towers: one floor in 2 above 120 m, one in 3 above 220 m, so a 300 m tower does not need 90 floors of windows.
+ // Cost control: windows are only built for a tower within WIN_NEAR (260 m) of the drone when its tile is built, on the lower 60 m only (above that the windows are too small to see and the shader-free emissive bands carry the look),
+ // and one floor in 2 (one in 3 on towers over 120 m). A tile is rebuilt when the drone comes near, so the windows appear as the drone approaches.
+ const nearWin=Math.hypot(h.x-(WIN_REF[0]),h.y-(WIN_REF[1]))<WIN_NEAR,wTop=Math.min(t1-0.5,pod+60),stepF=(T>120?3:2),faces=[[-hw,-hd,hw,-hd,0,-1],[hw,-hd,hw,hd,1,0],[hw,hd,-hw,hd,0,1],[-hw,hd,-hw,-hd,-1,0]],glassC=[[40,58,78],[46,60,74],[38,52,70],[52,66,84]];
+ for(let fi=0;fi<4;fi++){const [u0,v0,u1,v1,nu,nv]=faces[fi],L=Math.hypot(u1-u0,v1-v0),ncol=Math.max(1,Math.floor((L-1.6)/3.2)),ex=(u1-u0)/L,ey=(v1-v0)/L,off=0.05;
+  if(nearWin)for(let fl=0;fl*3.4*stepF+pod+1.0+1.7<wTop;fl++){const w0=pod+1.0+fl*3.4*stepF;for(let ci=0;ci<ncol;ci++){const t=(ci+0.5)*L/ncol,cx=u0+ex*t+nu*off,cy=v0+ey*t+nv*off,hwd=0.7,a=[cx-ex*hwd,cy-ey*hwd],b=[cx+ex*hwd,cy+ey*hwd];
+   const gcl=glassC[(fl+ci+fi)&3];geo.quad(P(a[0],a[1],w0),P(b[0],b[1],w0),P(b[0],b[1],w0+1.7),P(a[0],a[1],w0+1.7),gcl);
+   if(WLG&&!EVT_NOLIT){const hs=Math.sin((Math.floor(h.x)*12.9898+Math.floor(h.y)*78.233+fi*37.719+fl*4.131+ci*9.17))*43758.5453,f=hs-Math.floor(hs);if(f<0.4){const k2=0.7+0.3*((f*9.3)%1),o2=0.03,wa=[cx+nu*o2-ex*hwd,cy+nv*o2-ey*hwd],wb=[cx+nu*o2+ex*hwd,cy+nv*o2+ey*hwd];
+    WLG.quad(P(wa[0],wa[1],w0),P(wb[0],wb[1],w0),P(wb[0],wb[1],w0+1.7),P(wa[0],wa[1],w0+1.7),[Math.floor(255*k2),Math.floor(210*k2),Math.floor(125*k2)])}}}}}}
 function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,ty=h.ty===undefined?-1:h.ty;
  let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],wall=GWALL[Math.floor(h.wall*4)%4],roof=GROOF[Math.floor(h.roof*4)%4];
@@ -133,9 +145,11 @@ function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0
  glBox3(glow,ax-0.1,ay-0.1,z+H-0.16,ax+0.1,ay+0.1,z+H-0.08,GLAMP);                                            // a tiny soft-yellow bulb under the housing
  // The light on the ground: soft yellow, ADDED to whatever is below (road, verge, grass), so it lights the road itself. It sits 0.5 m above the terrain: above the road ribbons (0.10 .. 0.26 m),
  // below the drone. 3 rings, bright in the middle, fading to nothing at the edge.
- const R=10,rings=[[0,0.45,[64,50,22]],[0.45,1,[22,17,8]]];
+ const R=10,rings=[[0,0.45,[84,66,28]],[0.45,1,[30,23,10]]];
  for(const [r0,r1,col] of rings){for(let i=0;i<10;i++){const a0=i/10*6.2832,a1=(i+1)/10*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
-   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}}
+   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}
+ // HALO round the lamp head, the same look as the lantern halo: two crossed upright discs (so it reads from any side without following the camera), 8 sides, the inner one bright and the outer twice as wide and half as bright.
+ const hz=z+H-0.1;for(const [ux,uy] of[[1,0],[0,1]])for(let r2=0;r2<2;r2++){const rr=1.9*(1+r2*0.9),ff=r2?0.045:0.1,cc=[255*ff,176*ff,64*ff];for(let i=0;i<8;i++){const a0=i/8*6.2832,a1=(i+1)/8*6.2832,P=(ang)=>[ax+ux*Math.cos(ang)*rr,ay+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pool.tri([ax,ay,hz],P(a0),P(a1),cc)}}}
 const GLAMPS=new Map();let GLAMPS_WD=null;
 function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<(WD.cyber?34:20))return false}
  const k=cx*100003+cy;let a=GLAMPS.get(k);if(!a){a=[];GLAMPS.set(k,a)}a.push([x,y]);return true}

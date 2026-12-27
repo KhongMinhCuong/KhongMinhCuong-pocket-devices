@@ -4,7 +4,12 @@ const TILES=new Map();let TILE_FAR=null,tileQueue=[],tileLast='';
 function tileKey(i,j){return i+','+j}
 function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo=new Geo(n*n*6+n*24);
  const H=(a,b)=>glMeshH(x0+a*c,y0+b*c);
- for(let b=0;b<n;b++)for(let a=0;a<n;a++){const X=x0+a*c,Y=y0+b*c,col=gcol(X+c/2,Y+c/2),p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,gfac(col,X,Y,0));geo.tri(p,r,t,gfac(col,X,Y,1))}
+ // Flat water is one block, like a lake of the Lai Chau map: a run of neighbouring water cells in a row (all corners at the water level) is drawn as ONE rectangle, not as 2 triangles per 9 m cell.
+ const isW=col=>col[2]>col[0]*1.7&&col[2]>col[1]*1.15,flat=(a,b)=>{const h=H(a,b);return Math.abs(H(a+1,b)-h)<0.02&&Math.abs(H(a,b+1)-h)<0.02&&Math.abs(H(a+1,b+1)-h)<0.02},cols=[];
+ for(let b=0;b<n;b++){cols.push([]);for(let a=0;a<n;a++)cols[b].push(gcol(x0+a*c+c/2,y0+b*c+c/2))}
+ for(let b=0;b<n;b++){let a=0;while(a<n){const X=x0+a*c,Y=y0+b*c,col=cols[b][a];
+   if(isW(col)&&flat(a,b)){let e=a+1;while(e<n&&isW(cols[b][e])&&flat(e,b)&&Math.abs(H(e,b)-H(a,b))<0.02)e++;const z=H(a,b);geo.quad([X,Y,z],[x0+e*c,Y,z],[x0+e*c,Y+c,z],[X,Y+c,z],col);a=e;continue}   // one rectangle for the whole run
+   const p=[X,Y,H(a,b)],q=[X+c,Y,H(a+1,b)],r=[X+c,Y+c,H(a+1,b+1)],t=[X,Y+c,H(a,b+1)];geo.tri(p,q,r,gfac(col,X,Y,0));geo.tri(p,r,t,gfac(col,X,Y,1));a++}}
  const sk=(ax,ay,az,bx,by,bz,col)=>geo.quad([ax,ay,az],[bx,by,bz],[bx,by,bz-14],[ax,ay,az-14],col);   // skirt: hides hairlines between neighbouring tiles
  for(let k=0;k<n;k++){const X=x0+k*c;sk(X,y0,H(k,0),X+c,y0,H(k+1,0),gcol(X+c/2,y0+c/2));sk(X,y0+TILE,H(k,n),X+c,y0+TILE,H(k+1,n),gcol(X+c/2,y0+TILE-c/2));
   const Y=y0+k*c;sk(x0,Y,H(0,k),x0,Y+c,H(0,k+1),gcol(x0+c/2,Y+c/2));sk(x0+TILE,Y,H(n,k),x0+TILE,Y+c,H(n,k+1),gcol(x0+TILE-c/2,Y+c/2))}
@@ -30,7 +35,7 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  T.lamps=null;T.wins=wlg.n?glUpload(wlg,false):null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
 function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.wins)glFree(T.wins);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
-function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
+function glTileUpdate(d){WIN_REF=[d[0],d[1]];const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
  for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>(WD.cyber?800:1300))continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}
  wanted.sort((a,b)=>a[0]-b[0]);for(const [dd,i,j] of wanted)if(!TILES.has(tileKey(i,j))){glBuildTile(i,j);break}
  for(const [k,T] of TILES){const dd=Math.hypot((T.i+0.5)*TILE-d[0],(T.j+0.5)*TILE-d[1]);if(dd>(WD.cyber?1200:1900)){glFreeTile(T);TILES.delete(k)}}}

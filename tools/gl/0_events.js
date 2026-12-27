@@ -130,7 +130,8 @@ function evtHeartSite(b){for(const ev of evtList()){if(!evtActive(ev))continue;f
 // ev.hearts: [{x,y}]  a heart-shaped RIPPLE: a heart outline one window thick is born in the middle, spreads outwards like a wave and fades; only ONE ring is visible at a time: it lives `life` s (default 4), fades out, and the next is born in the middle (`period` defaults to `life`).
 // ev.texts:  [{x,y,text,color}]  the letters, one lit pixel per lamp (5x7 font, same as the banners).
 // The heart lights the tower's REAL windows (a 1-window-thick outline on the window grid); the letters are finer pixels fitted to the facade.
-function glEvDynamic(g,now){const t=evtT(now);for(const ev of evtList()){if(!evtActive(ev))continue;
+function glEvDynamic(g,now,pg){const t=evtT(now);for(const ev of evtList()){if(!evtActive(ev))continue;
+  if(ev.lakes)evtLakes(g,ev,t,pg);
   for(const h of ev.hearts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtHeart(g,b,t,h)}
   for(const h of ev.texts||[]){const b=evtTower(h);if(b&&Math.hypot(cam.x-b.x,cam.y-b.y)<1100)evtLitText(g,b,t,h)}}}
 function evtFacade(b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,fl=Math.max(3,b.lv),H=fl*3.4;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
@@ -200,3 +201,47 @@ function evtBangScan(now){if(EVT_T_FIX!==null)return;const evs=evtList().filter(
    const r=k=>{const h=Math.sin((i*13.17+k*7.31+ev.x)*12.9898+(ev.y+k)*78.233)*43758.5453;return h-Math.floor(h)},ang=r(1)*6.2832,rad=Math.sqrt(r(2))*spread,bx=fx0+Math.cos(ang)*rad,by=fy0+Math.sin(ang)*rad,zz=zc+(r(5)-0.5)*7,lv=evtBangLevel(bx,by,zz);
    if(lv>0.04&&nowMs-EVT_BANG_LAST>60){EVT_BANG_LAST=nowMs;const dl=Math.min(2000,Math.hypot(cam.x-bx,cam.y-by)/340*1000)-(a-0.8)*1000;setTimeout(()=>evtBang(lv),Math.max(0,dl))}}}
  if(EVT_BANG_SEEN.size>60)for(const [k,v] of EVT_BANG_SEEN)if(nowMs-v>8000)EVT_BANG_SEEN.delete(k)}
+
+// ---- LAKE LIGHTS: ev.lakes = [{lake:<index in the map's lakes list>, boats:N, lanterns:M, height:m}]. Little paper boats glow on the water, sky lanterns (den troi) rise slowly above it; `height` = how far a lantern climbs above the lake (default 28 m, well below the fireworks).
+// Both are placed deterministically inside the lake polygon (never near the shore), move a little with the time, and are drawn in the same dynamic emissive mesh as the facades (night only).
+// The positions of one lake are worked out once and kept (EVT_LAKE_CACHE); a boat or lantern is only a few triangles.
+const EVT_LAKE_CACHE=new Map();
+function evtLakePoints(lk,idx,nBoat,nLan){const key=idx+':'+nBoat+':'+nLan;let c=EVT_LAKE_CACHE.get(key);if(c&&c.wd===WD)return c;
+ const pts=[];let tries=0;const rnd=(k)=>{const h=Math.sin((idx*131+k)*12.9898)*43758.5453;return h-Math.floor(h)};
+ const shore=(x,y)=>{let b=1e9;const P=lk.p;for(let i=0;i<P.length;i++){const a=P[i],q=P[(i+1)%P.length],dx=q[0]-a[0],dy=q[1]-a[1],L=dx*dx+dy*dy,t=L?Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/L)):0;b=Math.min(b,Math.hypot(x-(a[0]+t*dx),y-(a[1]+t*dy)))}return b};
+ const want=nBoat+nLan;for(let k=0;pts.length<want&&tries<20000;k++,tries++){const x=lk.x0+rnd(k*2+1)*(lk.x1-lk.x0),y=lk.y0+rnd(k*2+2)*(lk.y1-lk.y0);if(WD.lakeAt(x,y)!==lk)continue;if(shore(x,y)<18)continue;
+  let far=true;for(const q of pts)if(Math.hypot(q[0]-x,q[1]-y)<13){far=false;break}if(far)pts.push([x,y,rnd(k*7+3)])}
+ c={wd:WD,boats:pts.slice(0,nBoat),lanterns:pts.slice(nBoat)};EVT_LAKE_CACHE.set(key,c);return c}
+// a paper boat: a flat hull (long thin boat shape, upturned ends), a folded sail and a small warm light inside. Everything glows.
+function evtBoat(g,x,y,z,yaw,t,ph,col){const c=Math.cos(yaw),s=Math.sin(yaw),P=(u,v,w)=>[x+u*c-v*s,y+u*s+v*c,z+w],bob=0.12*Math.sin(t*1.3+ph*9),L=3.6,Wd=1.4,hull=[Math.min(255,col[0]*0.9+30),Math.min(255,col[1]*0.9+30),Math.min(255,col[2]*0.9+30)],inner=[255,220,140];
+ const w0=bob+0.1,up=1.5+bob;   // the keel is at the water line, the two ends sit higher
+ g.quad(P(-L,-Wd*0.2,w0+up),P(-L*0.4,-Wd,w0),P(L*0.4,-Wd,w0),P(L,-Wd*0.2,w0+up),hull);g.quad(P(-L,Wd*0.2,w0+up),P(-L*0.4,Wd,w0),P(L*0.4,Wd,w0),P(L,Wd*0.2,w0+up),gsc(hull,0.8));   // two hull sides
+ g.quad(P(-L*0.4,-Wd,w0),P(L*0.4,-Wd,w0),P(L*0.4,Wd,w0),P(-L*0.4,Wd,w0),gsc(hull,0.7));   // the bottom
+ g.tri(P(-L*0.9,0,w0+up*0.7),P(L*0.9,0,w0+up*0.7),P(0,0,w0+3.8),gsc(hull,1.1));g.tri(P(L*0.9,0,w0+up*0.7),P(-L*0.9,0,w0+up*0.7),P(0,0,w0+3.8),gsc(hull,1.1));   // the sail, seen from both sides
+ const f=0.7+0.3*Math.sin(t*5+ph*20),h=0.4;g.quad(P(-h,-h,w0+0.7),P(h,-h,w0+0.7),P(h,h,w0+0.7),P(-h,h,w0+0.7),[Math.min(255,inner[0]*f),Math.min(255,inner[1]*f),Math.min(255,inner[2]*f)])}
+// a SKY LANTERN (den troi / Khong Minh): a tapered paper bag, wider at the top, glowing warm orange, with a small flame under the open bottom. It rises slowly from the water and drifts with the wind,
+// fading in near the water and out near the top, then starts again. u = progress 0..1 of one climb; H = how high it climbs above the lake (m).
+function evtSkyLantern(g,x,y,z0,H,t,ph,col){const P=70+ph*50,u=((t/P)+ph)%1,k=Math.min(1,0.45+u/0.08*0.55,(1-u)/0.2);if(k<=0.02)return;   // a lantern is already warm when it leaves the water (>=45% light), then fades out at the top
+ const X=x+u*22+Math.sin(t*0.35+ph*9)*1.2,Y=y+u*9+Math.cos(t*0.29+ph*7)*1.2,Z=z0+4+u*H+Math.sin(t*0.9+ph*5)*0.25;   // wind: 22 m east and 9 m north over one climb
+ const hb=0.75,ht=1.25,h=3.2,sp=0.07*Math.sin(t*1.7+ph*11),pan=[col,[Math.min(255,col[0]*0.8+20),Math.min(255,col[1]*0.75+15),Math.min(255,col[2]*0.7+5)]],
+  bk=(c,f)=>[c[0]*f*k,c[1]*f*k,c[2]*f*k];
+ const B=[[X-hb,Y-hb,Z],[X+hb,Y-hb,Z],[X+hb,Y+hb,Z],[X-hb,Y+hb,Z]],T=[[X-ht,Y-ht,Z+h],[X+ht,Y-ht,Z+h],[X+ht,Y+ht,Z+h],[X-ht,Y+ht,Z+h]];
+ for(let i=0;i<4;i++){const j=(i+1)&3,c=bk(pan[i&1],0.95+0.1*(i&1));g.quad(B[i],B[j],T[j],T[i],c);g.quad(B[j],B[i],T[i],T[j],c)}   // four paper sides (both faces)
+ g.quad(T[0],T[1],T[2],T[3],bk(pan[0],0.8));g.quad(T[3],T[2],T[1],T[0],bk(pan[0],0.8));   // the closed top
+ for(let i=0;i<4;i++){const j=(i+1)&3,mx=(B[i][0]+B[j][0])/2,my=(B[i][1]+B[j][1])/2,tx=(T[i][0]+T[j][0])/2,ty=(T[i][1]+T[j][1])/2;g.tri([mx,my,Z+0.3],[tx*0.35+mx*0.65,ty*0.35+my*0.65,Z+h*0.55],[mx*0.55+X*0.45,my*0.55+Y*0.45,Z+0.3],bk([255,226,150],0.9))}   // the lit inside shows as a bright patch on each side
+ const f=0.8+0.2*Math.sin(t*9+ph*30)+sp,fw=0.22,fh=0.8*f;g.tri([X-fw,Y,Z-0.1],[X+fw,Y,Z-0.1],[X,Y,Z+fh],bk([255,250,210],1));g.tri([X,Y-fw,Z-0.1],[X,Y+fw,Z-0.1],[X,Y,Z+fh],bk([255,250,210],1))}   // the flame
+const LANT_COL=[[255,150,45],[255,170,60],[255,135,40],[255,185,80],[250,120,55]];
+const LAKE_COL=[[255,120,160],[255,190,80],[120,200,255],[190,140,255],[130,235,160]];
+// GLOW (additive, drawn with the same pass as the street-lamp pools): a disc fanned from the centre: bright in the middle, black at the rim, so it blends into the water instead of showing an edge.
+function evtGlowDisc(pg,x,y,z,r,col,n){const c0=col,c1=[0,0,0];for(let k=0;k<n;k++){const a0=k/n*6.2832,a1=(k+1)/n*6.2832,A=[x+Math.cos(a0)*r,y+Math.sin(a0)*r,z],B=[x+Math.cos(a1)*r,y+Math.sin(a1)*r,z];
+  // a triangle with 3 different vertex colours is not possible in this mesh (one colour per triangle), so the disc is drawn as 3 rings, each darker towards the rim
+  }
+ for(let ring=0;ring<3;ring++){const r0=ring/3*r,r1=(ring+1)/3*r,f=Math.pow(1-(ring+0.5)/3,1.6),cc=[col[0]*f,col[1]*f,col[2]*f];
+  for(let k=0;k<n;k++){const a0=k/n*6.2832,a1=(k+1)/n*6.2832,P=(rr,a)=>[x+Math.cos(a)*rr,y+Math.sin(a)*rr,z];if(ring===0)pg.tri([x,y,z],P(r1,a0),P(r1,a1),cc);else pg.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),cc)}}}
+function evtLakes(g,ev,t,pg){for(const L of ev.lakes||[]){const lk=WD.lakes[L.lake];if(!lk)continue;const nB=L.boats===undefined?8:L.boats,nL=L.lanterns===undefined?14:L.lanterns,pts=evtLakePoints(lk,L.lake,nB,nL),H=L.height===undefined?28:L.height;
+  if(Math.hypot(cam.x-(lk.x0+lk.x1)/2,cam.y-(lk.y0+lk.y1)/2)>(lk.x1-lk.x0+lk.y1-lk.y0)/2+900)continue;
+  pts.boats.forEach((q,i)=>{const x=q[0]+Math.sin(t*0.07+q[2]*9)*3,y=q[1]+Math.cos(t*0.06+q[2]*7)*3;evtBoat(g,x,y,lk.lv,q[2]*6.28+Math.sin(t*0.1+q[2]*4)*0.3,t,q[2],LAKE_COL[i%LAKE_COL.length]);if(pg){const cc=LAKE_COL[i%LAKE_COL.length],f=0.55+0.15*Math.sin(t*5+q[2]*20);evtGlowDisc(pg,x,y,lk.lv+0.12,10,[cc[0]*0.7*f,cc[1]*0.7*f,cc[2]*0.7*f],14)}});   // a coloured pool of light round each boat
+  pts.lanterns.forEach((q,i)=>{evtSkyLantern(g,q[0],q[1],lk.lv,H,t,q[2],LANT_COL[i%LANT_COL.length]);if(pg){const P=70+q[2]*50,u=((t/P)+q[2])%1,k=Math.min(1,0.45+u/0.08*0.55,(1-u)/0.2);if(k>0.05){const X=q[0]+u*22,Y=q[1]+u*9,Z=lk.lv+4+u*H,hh=Math.max(0,1-(Z-lk.lv)/(H+14)),f=0.5*k*hh;   // a warm pool on the water straight below a lantern: smaller and fainter the higher it climbs
+    evtGlowDisc(pg,X,Y,lk.lv+0.12,8+14*hh,[255*0.55*f,175*0.55*f,70*0.55*f],14);
+    // the halo round the lantern in the air (the look of the approved picture): two flat discs of 8 sides facing the camera, the inner bright, the outer twice as wide and half as bright. Hard polygon edges on purpose.
+    const ca=Math.atan2(cam.y-Y,cam.x-X),R=3.2,hz=Z+1.6,ux=-Math.sin(ca),uy=Math.cos(ca),hf=0.28*k;for(let r2=0;r2<2;r2++){const rr=R*(1+r2*0.9),ff=hf*(r2?0.45:1),cc2=[255*ff,170*ff,60*ff];for(let a=0;a<8;a++){const a0=a/8*6.2832,a1=(a+1)/8*6.2832,P=(ang)=>[X+ux*Math.cos(ang)*rr,Y+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pg.tri([X,Y,hz],P(a0),P(a1),cc2)}}}}})}}
