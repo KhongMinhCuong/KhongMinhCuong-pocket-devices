@@ -22,13 +22,15 @@ inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 // The world lives in World.h (mountains, valley, roads, villages); flight physics only needs its height and slope.
 // Real-map mode: heights come from a gridded city pack (int16 metres above the pack's base level), bilinear, same as the browser's gridAt().
 // The browser adds ~2 m of fine relief on top; the flight model uses the grid only, which is within a couple of metres of what is drawn.
-struct RealGrid { const int16_t *h = nullptr; int n = 0; float half = 0, inv = 1; };   // inv = metres per stored unit (1 for the old maps, 0.1 for decimetres)
+struct RealGrid { const int16_t *h = nullptr; int n = 0; float half = 0, inv = 1, fade = 0; };   // inv = metres per stored unit (1 for the old maps, 0.1 for decimetres)
 inline RealGrid &realGrid() { static RealGrid g; return g; }
+inline float edgeK(const RealGrid &g, float x, float y) {   // 1 inside the pack, falling to 0 over g.fade metres outside it
+  if (g.fade <= 0) return 1; float d = fmaxf(fmaxf(fabsf(x) - g.half, fabsf(y) - g.half), 0.0f), k = 1 - d / g.fade; return k > 0 ? k : 0; }
 inline float realHeight(float x, float y) {
   const RealGrid &g = realGrid(); float step = 2 * g.half / (g.n - 1);
   float gx = clampf((x + g.half) / step, 0, g.n - 1.001f), gy = clampf((y + g.half) / step, 0, g.n - 1.001f); int i = (int)gx, j = (int)gy; float fx = gx - i, fy = gy - j;
   float h00 = g.h[j * g.n + i], h10 = g.h[j * g.n + i + 1], h01 = g.h[(j + 1) * g.n + i], h11 = g.h[(j + 1) * g.n + i + 1];
-  return (h00 + (h10 - h00) * fx + (h01 - h00) * fy + (h00 - h10 - h01 + h11) * fx * fy) * g.inv;
+  return (h00 + (h10 - h00) * fx + (h01 - h00) * fy + (h00 - h10 - h01 + h11) * fx * fy) * g.inv * edgeK(g, x, y);
 }
 inline float terrainH(float x, float y) { return realGrid().h ? realHeight(x, y) : wd::terrainHeight(x, y); }
 inline V3 terrainNormal(float x, float y) {

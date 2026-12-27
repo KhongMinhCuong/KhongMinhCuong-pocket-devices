@@ -196,7 +196,7 @@ sx=-HALF+best[1]*STEP;sy=-HALF+best[2]*STEP
 nb=0
 SEA=-1.0
 #  # the game's water plane (world.glb layer 'water' sits at z = -1 m); ground below it is sea / canal
-pack={'name':'Night City','theme':'cyber','hs':HS,'sea':round((SEA-base),1),'start':[sx,sy],'lat':0,'lon':0,'half':HALF,'grid':G,'base':base,'hmin':base,'hmax':base+max(H),'h':H,'bh':BH,'props':props,'roads':roads,'rivers':[],'lakes':[],'buildings':[[round(x-CX),round(y-CY),round(w,1),round(d,1),round(a,3),max(1,round(t/3.2)),-1,round(t,1)] for x,y,w,d,a,t in boxes],'land':[],
+pack={'name':'Night City','theme':'cyber','hs':HS,'fade':200,'rev':__import__('time').strftime('%m%d-%H%M'),'sea':round((SEA-base),1),'start':[sx,sy],'lat':0,'lon':0,'half':HALF,'grid':G,'base':base,'hmin':base,'hmax':base+max(H),'h':H,'bh':BH,'props':props,'roads':roads,'rivers':[],'lakes':[],'buildings':[[round(x-CX),round(y-CY),round(w,1),round(d,1),round(a,3),max(1,round(t/3.2)),-1,round(t,1)] for x,y,w,d,a,t in boxes],'land':[],
       'treerows':[],'sites':[],'siteground':[],'credit':'Night City: CD PROJEKT RED (Cyberpunk 2077), via Open2077/open77_3dmap. Private fan project, not for distribution.'}
 os.makedirs(os.path.join(os.path.dirname(__file__),'..','CityPacks'),exist_ok=True)
 json.dump(pack,open(os.path.join(os.path.dirname(__file__),'..','CityPacks','night_city.json'),'w'),separators=(',',':'))

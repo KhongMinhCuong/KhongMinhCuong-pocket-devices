@@ -4,10 +4,10 @@
 // Files come from GitHub: menu "Update maps" (OtaUpdate.h). They survive a firmware update.
 #include <FFat.h>
 #pragma pack(push, 1)
-struct CityFile { char magic[4], slug[24], name[32]; int32_t grid; float half, startX, startY, hscale; int32_t nBox, cells; float cell; int32_t nCS, nCI; };   // 100 bytes, tools/pack_city_bin.py
+struct CityFile { char magic[4], slug[24], name[32]; int32_t grid; float half, startX, startY, hscale; int32_t nBox, cells; float cell; int32_t nCS, nCI; float fade; };   // 104 bytes, tools/pack_city_bin.py
 #pragma pack(pop)
-static_assert(sizeof(CityFile) == 100, "must match tools/pack_city_bin.py");
-struct CityHeights { char slug[24], name[32]; int grid; float half, startX, startY, hscale; const int16_t *h; int nBox; const float *box; int cells; float cell; const uint16_t *cellStart, *cellItems; };
+static_assert(sizeof(CityFile) == 104, "must match tools/pack_city_bin.py");
+struct CityHeights { char slug[24], name[32]; int grid; float half, startX, startY, hscale, fade; const int16_t *h; int nBox; const float *box; int cells; float cell; const uint16_t *cellStart, *cellItems; };
 constexpr int CITY_MAX = 8;
 CityHeights CITIES_DATA[CITY_MAX];   // filled by mapsScan (header only); the pointers are set by mapLoad
 int cityCount = 0, mapLoaded = -1;   // mapLoaded: index whose data is in PSRAM
@@ -22,7 +22,7 @@ void mapsScan() {   // reads every /maps/*.bin header: a few bytes each
     String n = f.name(); CityFile h;
     if (!n.endsWith(".bin") || f.read((uint8_t *)&h, sizeof h) != sizeof h || memcmp(h.magic, "PRC1", 4)) continue;
     CityHeights &c = CITIES_DATA[cityCount++]; c = CityHeights();
-    memcpy(c.slug, h.slug, 24); c.slug[23] = 0; memcpy(c.name, h.name, 32); c.name[31] = 0; c.grid = h.grid; c.half = h.half; c.startX = h.startX; c.startY = h.startY; c.hscale = h.hscale >= 1.0f ? h.hscale : 1.0f; c.nBox = h.nBox; c.cells = h.cells; c.cell = h.cell;
+    memcpy(c.slug, h.slug, 24); c.slug[23] = 0; memcpy(c.name, h.name, 32); c.name[31] = 0; c.grid = h.grid; c.half = h.half; c.startX = h.startX; c.startY = h.startY; c.hscale = h.hscale >= 1.0f ? h.hscale : 1.0f; c.fade = h.fade > 0 ? h.fade : 0; c.nBox = h.nBox; c.cells = h.cells; c.cell = h.cell;
   }
   Serial.printf("MAPS %d found\n", cityCount);
 }

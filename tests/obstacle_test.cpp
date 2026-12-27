@@ -57,5 +57,12 @@ int main() {
   CHECK(!inside, "the drone must never sink more than 0.1 m into the building");
   // 3. no obstacle set: nothing changes
   S.b = nullptr; droneReset(d); d.pos = {100, 50, 5}; d.airborne = true; droneStep(d, c, P, 0.002f); CHECK(!d.crashed, "no obstacles: no crash");
+  // 6. outside the pack the ground fades to zero over `fade` metres (no wall made of the repeated edge row)
+  { static const int16_t hh[4] = {100, 100, 100, 100}; fl::RealGrid &g = fl::realGrid(); const int16_t *h0 = g.h; int n0 = g.n; float ha = g.half, fa = g.fade, ia = g.inv;
+    g.h = hh; g.n = 2; g.half = 10; g.inv = 1; g.fade = 200;
+    CHECK(fabsf(fl::realHeight(5, 5) - 100) < 0.01f, "inside the pack the height is unchanged (%.2f)", fl::realHeight(5, 5));
+    CHECK(fabsf(fl::realHeight(110, 0) - 50) < 0.6f, "100 m outside the pack: half the height (%.1f)", fl::realHeight(110, 0));
+    CHECK(fl::realHeight(400, 0) == 0, "300 m outside the pack: zero");
+    g.h = h0; g.n = n0; g.half = ha; g.fade = fa; g.inv = ia; }
   printf(fails ? "FAILED %d\n" : "ALL OK\n", fails); return fails != 0;
 }

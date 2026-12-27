@@ -165,8 +165,9 @@ function makeRealWorld(P){
  function vnoise(x,y,seed=7){const xi=Math.floor(x),yi=Math.floor(y),fx=x-xi,fy=y-yi,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);const a=hash2(xi,yi,seed),b=hash2(xi+1,yi,seed),c=hash2(xi,yi+1,seed),d=hash2(xi+1,yi+1,seed);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v}
  const fbm=(x,y,oct,seed=7)=>{let s=0,a=0.5,f=1;for(let i=0;i<oct;i++){s+=a*vnoise(x*f,y*f,seed+i*13);a*=0.5;f*=2.03}return s};
  // ---- height: bilinear on the pack's grid, plus fine noise so the 47 m lattice does not look like facets; outside the pack it blends to a flat plain ----
+ const FADE=P.fade||0,fadeK=(x,y)=>{if(!FADE)return 1;const d=Math.max(Math.abs(x)-half,Math.abs(y)-half,0);return Math.max(0,1-d/FADE)};   // outside the pack the ground sinks to 0 over FADE metres (instead of the edge row repeated for kilometres)
  function gridAt(x,y){const gx=clamp((x+half)/step,0,G-1.001),gy=clamp((y+half)/step,0,G-1.001),i=Math.floor(gx),j=Math.floor(gy),fx=gx-i,fy=gy-j;
-  const h00=H[j*G+i],h10=H[j*G+i+1],h01=H[(j+1)*G+i],h11=H[(j+1)*G+i+1];return(h00+(h10-h00)*fx+(h01-h00)*fy+(h00-h10-h01+h11)*fx*fy)/HS}
+  const h00=H[j*G+i],h10=H[j*G+i+1],h01=H[(j+1)*G+i],h11=H[(j+1)*G+i+1];return(h00+(h10-h00)*fx+(h01-h00)*fy+(h00-h10-h01+h11)*fx*fy)/HS*fadeK(x,y)}
  const inside=(x,y)=>Math.abs(x)<=half&&Math.abs(y)<=half;
  // ---- vector features, indexed in a coarse grid for fast distance queries ----
  const CELL=200,NC=Math.ceil(2*half/CELL)+1,idx=(x,y)=>{const i=Math.floor((x+half)/CELL),j=Math.floor((y+half)/CELL);return(i<0||j<0||i>=NC||j>=NC)?-1:j*NC+i};
@@ -237,7 +238,7 @@ function makeRealWorld(P){
  const SG=(P.siteground||[]).map(g=>{const pts=g.p||g.outer;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{...g,x0,x1,y0,y1}});
  const siteAt=(x,y)=>{let r=null;for(const g of SG){if(x<g.x0||x>g.x1||y<g.y0||y>g.y1)continue;if(g.k==='track'){if(pip(x,y,g.outer)&&!pip(x,y,g.inner))r='track'}else if(pip(x,y,g.p))r=g.k}return r};
  const houseNear=(x,y,r)=>{const gx=Math.floor((x+half)/300),gy=Math.floor((y+half)/300);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=bg.get((gx+i)+':'+(gy+j));if(a)for(const k of a){const b=B[k];if(Math.abs(b.x-x)<b.w/2+b.d/2+r&&Math.abs(b.y-y)<b.w/2+b.d/2+r)return true}}return false};
- return{real:true,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
+ return{real:true,rev:P.rev,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
   roads,rivers,lakes,buildings:B,houseAt,bld:bg,treerows:P.treerows||[],
   flowerHill:()=>0,valleyDist:(x,y)=>0,onHedge:()=>false,fieldCropAt:(x,y)=>Math.floor(hash2(Math.floor(x/60),Math.floor(y/60),83)*4),
   village:i=>({x:0,y:0,houses:0}),house:()=>({}),VILLAGES:0,pond:()=>({x:0,y:0,r:1}),PONDS:0,VEHICLES:Math.min(10,Math.max(0,RL.length*1)),PAD_R:22,ROAD_HALF,RIVER_HALF:4,PARCEL_X:60,PARCEL_Y:60,ROAD_LIMIT:1e9,
@@ -1103,7 +1104,7 @@ function ldShow(txt,pct){const w=$('ldw');if(!w)return;w.style.display='block';$
 function ldHide(){const w=$('ldw');if(w)w.style.display='none'}
 const tick=()=>new Promise(r=>setTimeout(r,0));   // let the page repaint between steps, so the bar moves
 async function loadCity(slug){try{ldShow('Đang tải bản đồ '+(MAPNAME[slug]||slug)+'…',1);
-  const r=await fetch('/city/'+slug+'.json');if(!r.ok)throw new Error('HTTP '+r.status);
+  const r=await fetch('/city/'+slug+'.json?v='+Date.now());if(!r.ok)throw new Error('HTTP '+r.status);
   // the board sends the file gzipped and the browser unzips it: Content-Length is the compressed size, but the stream we read is the decompressed one, so scale by an estimate (x4) and clamp
   let P;const len=+r.headers.get('Content-Length')||0;
   if(r.body&&r.body.getReader){const rd=r.body.getReader(),parts=[];let got=0;for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;ldShow('Đang tải bản đồ '+(MAPNAME[slug]||slug)+'… '+Math.round(got/1024)+' KB',Math.min(58,len?got/(len*4)*58:Math.min(58,got/40000)))}
@@ -1113,7 +1114,7 @@ async function loadCity(slug){try{ldShow('Đang tải bản đồ '+(MAPNAME[slu
   // build the tiles around the start before the first frame, so the world is not empty when the bar closes
   if(GLV&&glBig()){const st=W.start||[0,0];for(let k=0;k<40;k++){glTileUpdate([st[0],st[1],0]);ldShow('Đang dựng khu vực quanh điểm xuất phát…',78+k/40*21);if(k%4===3)await tick()}}
   ldShow('Xong',100);setTimeout(ldHide,350);return true}catch(e){ldHide();$('hud').textContent='Không tải được bản đồ: '+e.message;return false}}
-function setWorld(w){$('cred').textContent=w.real?w.credit:'';WD=w;terrainRaw=w.terrainHeight;clearWorldCaches();BR.length=0;if(!w.real)findBridges();if(GLV)glBuildWorld()}
+function setWorld(w){$('cred').textContent=w.real?w.credit+(w.rev?' · bản đồ '+w.rev+' · '+w.buildings.length+' tòa nhà':''):'';WD=w;terrainRaw=w.terrainHeight;clearWorldCaches();BR.length=0;if(!w.real)findBridges();if(GLV)glBuildWorld()}
 let lastT=0,playT=0;function frame(now){{const dn=$('dn');if(dn){const t=DAY_LABEL[DAY_MODE]+(DAY_MODE==='auto'?' '+dayText():'');if(dn.textContent!==t)dn.textContent=t}}const dtc=Math.min(0.1,(now-lastT)/1000||0.016);lastT=now;const W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
  if(!GLV){const sky=g.createLinearGradient(0,0,0,H*CYF-H*0.9*Math.tan(TILT));{const c=a=>'rgb('+a.map(v=>Math.round(v*255)).join(',')+')';dayUpdate(now);sky.addColorStop(0,c(DAYC.top));sky.addColorStop(0.7,c(DAYC.mid));sky.addColorStop(1,c(DAYC.low))}g.fillStyle=sky;g.fillRect(0,0,W,H);
  const hz0=H*CYF-H*0.9*Math.tan(TILT);g.fillStyle='#7a9a7a';g.fillRect(0,Math.max(0,hz0),W,H)}

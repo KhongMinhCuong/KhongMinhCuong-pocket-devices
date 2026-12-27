@@ -20,11 +20,11 @@ for slug in sys.argv[1:]:
     for c in cells:ci+=c;cs.append(len(ci))
     assert len(ci)<65535 and nbox<65535
     st=p.get('start',[0,0])
-    hdr=struct.pack("<4s24s32siffffiifii",b"PRC1",slug.encode(),p["name"].encode(),p["grid"],half,float(st[0]),float(st[1]),float(p.get('hs',1)),nbox,NC,CELL,len(cs),len(ci))
+    hdr=struct.pack("<4s24s32siffffiifiif",b"PRC1",slug.encode(),p["name"].encode(),p["grid"],half,float(st[0]),float(st[1]),float(p.get('hs',1)),nbox,NC,CELL,len(cs),len(ci),float(p.get('fade',0)))
     # layout must match CityHdr in Maps.h: grid, half, startX, startY, (pad float unused), nBox, cells, cell, nCS, nCI
     hb=struct.pack(f'<{len(H)}h',*H);hb+=b'\0'*(-len(hb)%4)   # boxes are float32: keep them 4-byte aligned (Xtensa faults on a misaligned float load)
     blob=hdr+hb+struct.pack(f'<{len(boxes)}f',*boxes)+struct.pack(f'<{len(cs)}H',*cs)+struct.pack(f'<{len(ci)}H',*ci)
-    assert len(hdr)==100 and (100+len(hb))%4==0 and len(blob)==100+len(hb)+4*len(boxes)+2*(len(cs)+len(ci))   # self-check: Maps.h reads exactly this layout
+    assert len(hdr)==104 and (104+len(hb))%4==0 and len(blob)==104+len(hb)+4*len(boxes)+2*(len(cs)+len(ci))   # self-check: Maps.h reads exactly this layout
     open(f'{OUT}/{slug}.bin','wb').write(blob)
     open(f'{OUT}/{slug}.json.gz','wb').write(gzip.compress(json.dumps(p,separators=(',',':')).encode(),9))
     print(slug,len(blob)//1024,'KB bin,',nbox,'boxes')
