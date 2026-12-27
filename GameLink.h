@@ -161,6 +161,7 @@ esp_err_t wsHandler(httpd_req_t *req) {
     else if (!strncmp((char *)buf, "cam:", 4)) { float a, b, c2, d2; if (sscanf((char *)buf + 4, "%f,%f,%f,%f", &a, &b, &c2, &d2) == 4) { camX = a; camY = b; camZ = c2; camYaw = d2; camValid = true; } }   // the page's chase camera: x,y,z,yaw
     else if (!strncmp((char *)buf, "unl:", 4)) { dparams.unlimited = buf[4] == '1'; Serial.printf("GAME no angle limit %s\n", dparams.unlimited ? "ON" : "off"); }
     else if (!strcmp((char *)buf, "fire")) fireReq = true;
+    else if (!strncmp((char *)buf, "bang:", 5)) { int lv = atoi((char *)buf + 5); if (lv > 0) { static uint8_t nb = 0; synth.bangReq[nb++ & 3] = au::clampf(lv / 100.0f, 0.05f, 1.0f); } }   // a firework burst from the page (level 0..100)
     else if (!strcmp((char *)buf, "sound:board")) soundToBoard = true;
     else if (!strcmp((char *)buf, "sound:web")) soundToBoard = false;
   }

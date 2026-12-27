@@ -10,15 +10,15 @@ vec3 retro(vec3 c){int x=int(mod(gl_FragCoord.x,4.)),y=int(mod(gl_FragCoord.y,4.
 const GLS={
 vs:`#version 300 es
 precision highp float;
-layout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;
+layout(location=0) in vec3 aPos;layout(location=1) in vec4 aCol;   // aCol.a: 1 = a cyber building wall (gets the lit-window grid), 0 = everything else
 uniform vec3 uCam;uniform vec4 uRot;uniform vec4 uProj;
-out vec3 vW;out vec3 vCol;
+out vec3 vW;out vec3 vCol;out float vFl;
 void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*uRot.x,q1=d.z*uRot.z+dep*uRot.w,q2=dep*uRot.z-d.z*uRot.w;
- gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol;}`,
+ gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol.rgb;vFl=aCol.a;}`,
 fs:`#version 300 es
 precision highp float;
 precision mediump sampler2D;
-in vec3 vW;in vec3 vCol;out vec4 o;
+in vec3 vW;in vec3 vCol;in float vFl;out vec4 o;
 uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
 uniform highp sampler2DShadow uSh;uniform mat4 uLP;uniform vec3 uSun;uniform float uShAmt,uShTs,uShOn;
 `+GPAL+`
@@ -50,7 +50,7 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  if(uNight>0.){
   vec3 sd=floor(vec3((vW.x+vW.y)*0.55,(vW.x-vW.y)*0.55,vW.z/3.4));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
   float side=1.-smoothstep(0.35,0.7,abs(n.z));
-  if(uMode==2){   // buildings, trees, vehicles. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
+  if(uMode==2&&uNeon>0.&&vFl>0.5){   // cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
    // (the cross product of the normal with up), so a wall at any angle has a straight grid - the old (x+y, x-y) grid was only right for walls at 45 degrees.
    vec2 ax=normalize(vec2(-n.y,n.x));float u=dot(vW.xy,ax);float fl=vW.z/3.4;vec2 gc=vec2(floor(u/2.6),floor(fl));
    float cell=fract(sin(dot(vec3(gc,floor(dot(vW.xy,vec2(.17,.31)))),vec3(12.9898,78.233,37.719)))*43758.5453),c2=fract(cell*57.31);
@@ -74,9 +74,11 @@ void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Posit
 sfs:`#version 300 es
 precision highp float;uniform vec2 uHz;uniform vec3 uSkyTop;uniform vec3 uSkyMid;uniform vec3 uSkyLow;uniform float uNight;out vec4 o;
 `+GPAL+`
+uniform vec3 uView;   // x: camera yaw (rad), y: pixels per radian, z: screen centre x
 void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=uSkyTop,b=uSkyMid,c=uSkyLow;
  vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);
- if(uNight>0.){vec2 g=floor(gl_FragCoord.xy/3.);float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+ if(uNight>0.){float az=uView.x+atan((gl_FragCoord.x-uView.z)/uView.y),el=(uHz.y-y)/uView.y;   // direction of this pixel in the world: stars stay put when the camera turns
+  vec2 g=floor(vec2(az*uView.y/3.,el*uView.y/3.));float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
 function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
@@ -93,12 +95,12 @@ function setRetro(on){RETRO=on;localStorage.setItem('retro',on?'1':'0');glResize
 function Geo(cap){this.n=0;this.cap=Math.max(16,Math.ceil(cap||4096));   // always a whole number of vertices (a fractional size breaks the typed array)
  this.buf=new ArrayBuffer(this.cap*16);this.f=new Float32Array(this.buf);this.u=new Uint8ClampedArray(this.buf)}
 Geo.prototype.v=function(x,y,z,c){if(this.n>=this.cap){const nb=new ArrayBuffer(Math.ceil(this.cap)*32);new Uint8Array(nb).set(new Uint8Array(this.buf));this.buf=nb;this.f=new Float32Array(nb);this.u=new Uint8ClampedArray(nb);this.cap*=2}
- const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2]};
+ const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2];this.u[k+3]=this.flag||0};
 Geo.prototype.tri=function(a,b,c,col){this.v(a[0],a[1],a[2],col);this.v(b[0],b[1],b[2],col);this.v(c[0],c[1],c[2],col)};
 Geo.prototype.quad=function(a,b,c,d,col){this.tri(a,b,c,col);this.tri(a,c,d,col)};
 Geo.prototype.box=function(P,col){this.quad(P[0],P[1],P[5],P[4],col);this.quad(P[1],P[2],P[6],P[5],col);this.quad(P[2],P[3],P[7],P[6],col);this.quad(P[3],P[0],P[4],P[7],col);this.quad(P[4],P[5],P[6],P[7],col)};
 function glUpload(geo,dynamic,into){const gl=GLV.gl;let m=into;if(!m){m={vao:gl.createVertexArray(),vb:gl.createBuffer(),n:0};gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);
-  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,16,12)}
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,4,gl.UNSIGNED_BYTE,true,16,12)}
  gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(geo.buf,0,geo.n*16),dynamic?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);m.n=geo.n;gl.bindVertexArray(null);return m}
 function glFree(m){if(m&&GLV){GLV.gl.deleteVertexArray(m.vao);GLV.gl.deleteBuffer(m.vb)}}
 function glDraw(m){if(!m||!m.n)return;const gl=GLV.gl;gl.bindVertexArray(m.vao);gl.drawArrays(gl.TRIANGLES,0,m.n)}

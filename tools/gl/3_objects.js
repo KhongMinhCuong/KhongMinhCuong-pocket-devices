@@ -10,7 +10,12 @@ const GROW=[[222,210,186],[206,176,150],[196,206,196],[226,196,160],[210,214,222
 // Cyberpunk towers (map theme 'cyber'): dark glass and steel, a wider podium, a stepped glass crown. Heights come from the pack (h.top, metres); the box footprint is the physics box.
 const GCY=[[38,30,64],[28,40,70],[62,30,58],[30,60,74],[50,36,80],[30,38,68],[70,36,62]],GCYG=[[90,170,230],[190,110,230],[80,220,210]];
 const GLOW_BUDGET={lite:false};   // set by the tile builder: when a tile holds many tall towers, their glass bands are made 3x sparser
-function glCyberTower(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
+// A lit window: an emissive warm quad 5 cm in front of a real window, on ~55% of them. WLG is the emissive mesh the tile builder is filling (drawn only at night, always bright).
+let WLG=null;
+function glWinLit(P,u0,u1,v,w0,w1,sg){if(!WLG||EVT_NOLIT)return;const a=P(u0,v,w0),hs=Math.sin(a[0]*12.9898+a[1]*78.233+a[2]*37.719)*43758.5453,f=hs-Math.floor(hs);if(f>0.55)return;
+ const vv=v+sg*0.05,k=0.72+0.28*((f*7.3)%1),col=[Math.floor(255*k),Math.floor(205*k),Math.floor(120*k)];WLG.quad(P(u0,vv,w0),P(u1,vv,w0),P(u1,vv,w1),P(u0,vv,w1),col)}
+function glCyberTower(geo,h,ad){geo.flag=255;try{glCyberTower0(geo,h,ad)}finally{geo.flag=0}}
+function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],T=Math.max(6,h.top||h.lv*3.2),k=Math.floor(h.wall*5)%5,wall=GCY[k],edge=[wall[0]*0.55,wall[1]*0.55,wall[2]*0.55];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
   geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.8));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.85));geo.quad(A2,B2,C2,D2,roof||edge)};
@@ -30,11 +35,11 @@ function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Ma
   if(ridgeAlongU){const R1=P(-hw,0,wh+rh),R2=P(hw,0,wh+rh);geo.quad(A2,B2,R2,R1,rc);geo.quad(D2,C2,R2,R1,gsc(rc,0.8));geo.tri(A2,D2,R1,wc);geo.tri(B2,C2,R2,gsc(wc,0.85))}
   else{const R1=P(0,-hd,wh+rh),R2=P(0,hd,wh+rh);geo.quad(B2,C2,R2,R1,rc);geo.quad(A2,D2,R2,R1,gsc(rc,0.8));geo.tri(A2,B2,R1,wc);geo.tri(D2,C2,R2,gsc(wc,0.85))}};
  const door=(u0,u1,hh,col)=>{const dd=-hd-0.05;geo.quad(P(u0,dd,0),P(u1,dd,0),P(u1,dd,hh),P(u0,dd,hh),col)};
- const windows=(rows,wh,col)=>{const n=Math.max(1,Math.floor(h.w/3.2)),dd=-hd-0.05;for(let r=0;r<rows;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.1+r*3.0;{const w=P(u,dd,z0),cc=col&&WD.cyber?col:gwin(w[0],w[1],w[2]);geo.quad(P(u-0.55,dd,z0),P(u+0.55,dd,z0),P(u+0.55,dd,z0+1.1),P(u-0.55,dd,z0+1.1),cc)}}};
+ const windows=(rows,wh,col)=>{const n=Math.max(1,Math.floor(h.w/3.2)),dd=-hd-0.05;for(let r=0;r<rows;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.1+r*3.0;{const w=P(u,dd,z0),cc=col&&WD.cyber?col:gwin(w[0],w[1],w[2]);geo.quad(P(u-0.55,dd,z0),P(u+0.55,dd,z0),P(u+0.55,dd,z0+1.1),P(u-0.55,dd,z0+1.1),cc);glWinLit(P,u-0.55,u+0.55,dd,z0,z0+1.1,-1)}}};
  // ridge runs along the long side
  const alongU=h.w>=h.d;
  if(ty===5){const pub=GPUB[h.lmk]||GPUB.civic,fl=Math.max(1,h.lv||2),wh=fl*3.4;prism(-1.5,wh,fl>=3?0.6:1.6,pub[0],pub[1],alongU);
-  const gl=[96,126,150];const n=Math.max(2,Math.floor(h.w/3));for(let r=0;r<fl;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.0+r*3.4,dd=-hd-0.05;{const w=P(u,dd,z0);geo.quad(P(u-0.7,dd,z0),P(u+0.7,dd,z0),P(u+0.7,dd,z0+1.5),P(u-0.7,dd,z0+1.5),gwin(w[0],w[1],w[2]))}}
+  const gl=[96,126,150];const n=Math.max(2,Math.floor(h.w/3));for(let r=0;r<fl;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.0+r*3.4,dd=-hd-0.05;{const w=P(u,dd,z0);geo.quad(P(u-0.7,dd,z0),P(u+0.7,dd,z0),P(u+0.7,dd,z0+1.5),P(u-0.7,dd,z0+1.5),gwin(w[0],w[1],w[2]));glWinLit(P,u-0.7,u+0.7,dd,z0,z0+1.5,-1)}}
   geo.quad(P(-1.4,-hd-0.05,0),P(1.4,-hd-0.05,0),P(1.4,-hd-0.05,2.6),P(-1.4,-hd-0.05,2.6),[70,50,40]);return}
  if(ty===6){   // stilt house: raised floor on posts, steep roof with a gable end, open or boarded space below
   const sh=1.7,wh=2.5,rh=2.3,post=[96,70,48];for(const u of[-hw+0.4,0,hw-0.4])for(const v of[-hd+0.4,hd-0.4]){const q=0.16;geo.box([P(u-q,v-q,-1.5),P(u+q,v-q,-1.5),P(u+q,v+q,-1.5),P(u-q,v+q,-1.5),P(u-q,v-q,sh),P(u+q,v-q,sh),P(u+q,v+q,sh),P(u-q,v+q,sh)],post)}
@@ -53,16 +58,16 @@ function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Ma
  if(ty===3){const wh=Math.min(8,3.5+h.w*h.d/900),col=[196,198,196];prism(-1.5,wh,1.6,col,[104,112,120],alongU);return}   // large hall / warehouse: pale walls, low grey roof
  if(ty===4){prism(-1.0,2.5,0.9,[188,168,134],[110,96,84],alongU);return}   // shed
  // rule-based villages and untyped buildings keep the earlier look
- const wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);prism(-1.5,wh,rh,wall,roof,true);{const fl2=Math.max(1,Math.round(wh/3.0)),n=Math.max(1,Math.floor(h.w/3.4)),dd=-hd-0.05;for(let r=0;r<fl2;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=0.9+r*3.0;if(r===0&&Math.abs(u+hw*0.25)<1.4&&h.kind===0)continue;const w=P(u,dd,z0),c=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.5,dd,z0),P(u+0.5,dd,z0),P(u+0.5,dd,z0+1.1),P(u-0.5,dd,z0+1.1),c);geo.quad(P(u-0.78,dd,z0-0.05),P(u-0.5,dd,z0-0.05),P(u-0.5,dd,z0+1.15),P(u-0.78,dd,z0+1.15),gsc(c,0.7));geo.quad(P(u+0.5,dd,z0-0.05),P(u+0.78,dd,z0-0.05),P(u+0.78,dd,z0+1.15),P(u+0.5,dd,z0+1.15),gsc(c,0.7))}}if(h.kind===0)door(-hw*0.25,hw*0.05,2.1,[70,48,34])}
+ const wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);prism(-1.5,wh,rh,wall,roof,true);{const fl2=Math.max(1,Math.round(wh/3.0)),n=Math.max(1,Math.floor(h.w/3.4)),dd=-hd-0.05;for(let r=0;r<fl2;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=0.9+r*3.0;if(r===0&&Math.abs(u+hw*0.25)<1.4&&h.kind===0)continue;const w=P(u,dd,z0),c=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.5,dd,z0),P(u+0.5,dd,z0),P(u+0.5,dd,z0+1.1),P(u-0.5,dd,z0+1.1),c);glWinLit(P,u-0.5,u+0.5,dd,z0,z0+1.1,-1);geo.quad(P(u-0.78,dd,z0-0.05),P(u-0.5,dd,z0-0.05),P(u-0.5,dd,z0+1.15),P(u-0.78,dd,z0+1.15),gsc(c,0.7));geo.quad(P(u+0.5,dd,z0-0.05),P(u+0.78,dd,z0-0.05),P(u+0.78,dd,z0+1.15),P(u+0.5,dd,z0+1.15),gsc(c,0.7))}}if(h.kind===0)door(-hw*0.25,hw*0.05,2.1,[70,48,34])}
 // ---- Hand placed buildings of the SITES (stadium stands + hall, government towers, solar-roof halls, school blocks, gymnasium); read from the reference screenshots ----
 function glSiteBuilding(geo,b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,k=b.kind;
  let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
   geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.82));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.88));geo.quad(A2,B2,C2,D2,roof||gsc(col,1.08))};
- const windows=(rows,col,u0,u1,v,hh)=>{const n=Math.max(2,Math.floor((u1-u0)/3.2));for(let r=0;r<rows;r++)for(let i=0;i<n;i++){const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*hh;{const w=P(u,v,w0),cc=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+hh*0.5),P(u-0.7,v,w0+hh*0.5),cc)}}};
+ const windows=(rows,col,u0,u1,v,hh)=>{const n=Math.max(2,Math.floor((u1-u0)/3.2));for(let r=0;r<rows;r++)for(let i=0;i<n;i++){const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*hh;{const w=P(u,v,w0),cc=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+hh*0.5),P(u-0.7,v,w0+hh*0.5),cc);glWinLit(P,u-0.7,u+0.7,v,w0,w0+hh*0.5,v<0?-1:1)}}};
  if(k==='tower'){const fl=Math.max(3,b.lv),H=fl*3.4,glass=[86,112,138],wall=[198,200,204];   // a government block: pale concrete frame with bands of glass
-  box(-hw,hw,-hd,hd,-1.5,H,wall,[120,124,130]);windows(fl-1,glass,-hw+1,hw-1,-hd-0.05,3.4);windows(fl-1,glass,-hw+1,hw-1,hd+0.05,3.4);
+  box(-hw,hw,-hd,hd,-1.5,H,wall,[120,124,130]);EVT_NOLIT=!!evtHeartSite(b);windows(fl-1,glass,-hw+1,hw-1,-hd-0.05,3.4);windows(fl-1,glass,-hw+1,hw-1,hd+0.05,3.4);EVT_NOLIT=false;
   if(fl>=9)box(-hw*0.5,hw*0.5,-hd*0.5,hd*0.5,H,H+4,[150,154,160]);return}
  if(k==='hall'){   // low long hall; if it is 'solar' (wide and long) the roof is dark blue panels
   const solar=b.w>=60;box(-hw,hw,-hd,hd,-1.5,6.5,[196,198,196],solar?[40,64,104]:[110,118,126]);
@@ -152,13 +157,15 @@ function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  for(let bx=Math.floor(-nh/BS);bx<=Math.floor(nh/BS);bx++)for(let by=Math.floor(-nh/BS);by<=Math.floor(nh/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glTree(geo,o);for(const o of blk.flowers)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glFlower(geo,o);for(const o of blk.reeds)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glReed(geo,o)}
  const adG=new Geo(20000);if(GLV.ads){glFree(GLV.ads);GLV.ads=null}
+ const wlg=new Geo(8000);WLG=wlg;
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h,adG)}
   for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
- glHedges(geo);glBridges(geo,null);
- const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
+ WLG=null;glHedges(geo);glBridges(geo,null);
+ const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);glEvents(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
  if(WD.real)for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh&&(WD.cyber||WD.hash2(i,3,17)<0.7))glHouseLights(lg,h)}
  else for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++){const h=WD.house(vi,k);if(h.w)glHouseLights(lg,h)}}
+ if(GLV.wins){glFree(GLV.wins);GLV.wins=null}GLV.wins=wlg.n?glUpload(wlg,false):null;
  GLV.objs=glUpload(geo,false);GLV.lamps=glUpload(lg,false);GLV.pools=glUpload(pg,false);GLV.ads=WD.cyber?glUpload(adG,false):null}
 // ---- vehicles (dynamic): rigid boxes that follow the mesh ----
 const GVC=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];

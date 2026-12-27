@@ -425,9 +425,10 @@ void gameLoopFrame(uint32_t now) {
     lastPush = now;
     const fl::Drone &d = gs.drone;
     char msg[1500];
+    const long utc = clockSynced() ? (long)time(nullptr) : 0;   // the board's own NTP time (UTC, seconds); 0 = not synced. The page uses it when the phone's clock looks wrong.
     int n = snprintf(msg, 400,
-      "{\"ts\":%lu,\"cy\":%d,\"hv\":%.3f,\"sb\":%d,\"sv\":%d,\"tn\":%.2f,\"p\":[%.2f,%.2f,%.2f],\"a\":[%.3f,%.3f,%.3f],\"v\":[%.2f,%.2f,%.2f],\"t\":%.2f,\"e\":%.2f,\"c\":%d,\"r\":%.0f,\"cal\":%d,\"b\":[%.1f,%.1f,%.1f]}",
-      (unsigned long)now, cityNow, dparams.hoverThrottle(), soundToBoard ? 1 : 0, (int)soundVolume, audioMix.turn, d.pos.x, d.pos.y, d.pos.z, d.roll, d.pitch, d.yaw, d.vel.x, d.vel.y, d.vel.z, gs.throttle, d.thrustEff, d.crashed, gs.rate, gs.calibrated,
+      "{\"ut\":%ld,\"ts\":%lu,\"cy\":%d,\"hv\":%.3f,\"sb\":%d,\"sv\":%d,\"tn\":%.2f,\"p\":[%.2f,%.2f,%.2f],\"a\":[%.3f,%.3f,%.3f],\"v\":[%.2f,%.2f,%.2f],\"t\":%.2f,\"e\":%.2f,\"c\":%d,\"r\":%.0f,\"cal\":%d,\"b\":[%.1f,%.1f,%.1f]}",
+      utc, (unsigned long)now, cityNow, dparams.hoverThrottle(), soundToBoard ? 1 : 0, (int)soundVolume, audioMix.turn, d.pos.x, d.pos.y, d.pos.z, d.roll, d.pitch, d.yaw, d.vel.x, d.vel.y, d.vel.z, gs.throttle, d.thrustEff, d.crashed, gs.rate, gs.calibrated,
       gs.board.roll * 57.3f, gs.board.pitch * 57.3f, gs.board.yaw * 57.3f);
     if (n > 0 && n < 395 && msg[n - 1] == '}') {   // append the practice state as one more field "x": {...}; the flight packet stays first and complete
       char px[1000]; pr::pack(pgame, px, sizeof px);

@@ -108,8 +108,9 @@ void drawMenu() {
   constexpr int ROWS = 6, ROW_H = 27, LIST_Y = 40;   // 6 visible rows, 27 px apart (text is 16 px tall): the list scrolls to follow the selection
   static int top = 0;
   uint8_t ids[MI_EXIT + 1]; const int n = menuItems(ids); if (menuSel >= n) menuSel = 0;
-  if (menuSel < top) top = menuSel; else if (menuSel >= top + ROWS) top = menuSel - ROWS + 1;
-  if (top > n - ROWS) top = n > ROWS ? n - ROWS : 0;
+  top = menuSel - 3;                                   // the selection sits on the 4th row, so the next two items stay visible below it
+  if (top > n - ROWS) top = n - ROWS;                  // near the end the list stops scrolling and the selection moves down to the last row
+  if (top < 0) top = 0;
   canvas.fillRoundRect(14, 10, 212, 220, 8, rgb(10, 20, 30));
   canvas.drawRoundRect(14, 10, 212, 220, 8, rgb(120, 190, 200));
   canvas.setTextSize(2);

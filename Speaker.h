@@ -6,7 +6,8 @@
 extern I2SClass mic;                       // the same I2S peripheral object serves the mic and the speaker (never both at once)
 bool spkOk = false, spkOn = false;
 uint8_t soundVolume = 60;                  // 0..100, saved in flash, shared by every mode that makes sound
-volatile bool soundToBoard = true; volatile bool soundActive = false;   // soundActive: the speaker is producing sound right now (the compass ignores its field then)         // false: the game streams its sound to the browser instead
+volatile bool soundToBoard = false;   // default: the sound comes from the connected phone / computer (the page tells the board otherwise with "sound:board")
+volatile bool soundActive = false;   // soundActive: the speaker is producing sound right now (the compass ignores its field then)
 TaskHandle_t spkTaskHandle = nullptr; volatile bool spkRun = false;
 au::Mix audioMix; au::Synth synth;
 

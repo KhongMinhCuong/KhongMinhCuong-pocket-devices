@@ -21,14 +21,14 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  for(let bx=Math.floor(x0/BS);bx<Math.ceil((x0+TILE)/BS);bx++)for(let by=Math.floor(y0/BS);by<Math.ceil((y0+TILE)/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(inT(o.x,o.y))glTree(ob,o);for(const o of blk.flowers)if(inT(o.x,o.y))glFlower(ob,o);for(const o of blk.reeds)if(inT(o.x,o.y))glReed(ob,o)}
  {let nb=0,tall=0;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)){nb++;if((b.top||0)>140)tall++}}GLOW_BUDGET.lite=!!WD.cyber&&(nb>26||tall>14)}   // a busy tile (many / very tall towers): lighter towers
- for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k),adG)}
- GLOW_BUDGET.lite=false;
+ const wlg=new Geo(6000);WLG=wlg;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k),adG)}
+ WLG=null;GLOW_BUDGET.lite=false;
  for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
  glBridges(ob,inT);
- const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
+ const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glEvents(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
  if(GLV.sh)GLV.sh.dirty=true;for(let k=0;k<lg.n;k++){adG.v(lg.f[k*4],lg.f[k*4+1],lg.f[k*4+2],[lg.u[k*16+12],lg.u[k*16+13],lg.u[k*16+14]])}   // the lamp heads, signs and neon join the billboard mesh: one emissive mesh per tile instead of two
- T.lamps=null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
-function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
+ T.lamps=null;T.wins=wlg.n?glUpload(wlg,false):null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.wins)glFree(T.wins);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
 function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
  for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>(WD.cyber?800:1300))continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}

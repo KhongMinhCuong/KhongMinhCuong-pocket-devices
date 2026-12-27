@@ -7,7 +7,7 @@ const char GAME_PAGE[] = R"GAMEPAGE(<!DOCTYPE html><html lang="vi"><head><meta c
 #btn{position:fixed;left:8px;bottom:50px;display:none;flex-wrap:wrap;gap:4px;max-width:min(70vw,560px);background:#0b1520e6;padding:6px;border:1px solid #567;border-radius:8px}#btn.open{display:flex}button{font:inherit;padding:5px 8px;margin:0;background:#234c;color:#dfe;border:1px solid #567;border-radius:6px}#menu{position:fixed;left:8px;bottom:8px;width:36px;height:36px;padding:0;font-size:20px;line-height:1;opacity:.75}#hud{font-size:12px;padding:4px 7px;line-height:1.35}
 #msg{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:34px;color:#f66;text-shadow:0 0 8px #000;display:none}</style></head><body>
 <canvas id="gl"></canvas><canvas id="c"></canvas><div id="ldw" style="position:fixed;left:50%;top:44%;transform:translateX(-50%);width:min(70vw,420px);display:none;z-index:50;background:#0b1520ee;border:1px solid #567;border-radius:8px;padding:10px 12px;font-size:12px"><div id="ldt">Đang tải bản đồ…</div><div style="height:8px;margin-top:8px;background:#234;border-radius:4px;overflow:hidden"><div id="ldb" style="height:100%;width:0;background:linear-gradient(90deg,#2cffb0,#22e5ff);transition:width .12s"></div></div><div id="ldp" style="margin-top:6px;opacity:.7;text-align:right">0%</div></div><div id="hud">Đang kết nối…</div><div id="cred" style="position:fixed;right:6px;top:6px;font-size:10px;opacity:.6;max-width:50vw;text-align:right"></div><div id="bar"><div id="fill"></div><div id="hov"></div></div><div id="hovt">lơ lửng</div><div id="msg">ĐÃ RƠI</div>
-<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: board</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="dn" title="Ngày / đêm / tự động (30 phút = 1 ngày game)">Giờ: tự động</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
+<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: thiết bị này</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="dn" title="Ngày / đêm / tự động (30 phút = 1 ngày game)">Giờ: tự động</button><button id="ev" title="Thử sự kiện: bật ngay / tắt / theo lịch">Sự kiện: theo lịch</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);let ws,S=null,P=null,tS=0,n=0,t0=performance.now(),hz=0;const Q=[],OFFS=[],DELAY=90;   // DELAY is unused now (kept so the test pages that seed Q still load); see Interp
 // INTERP-BEGIN
@@ -46,13 +46,13 @@ Interp.prototype.sample=function(now){const Q=this.Q,n=Q.length;if(!n)return nul
  return{p:this.sh.p,a:this.sh.a,tt}};
 const IP=new Interp(Q,OFFS,45);
 // INTERP-END
-function open(){ws=new WebSocket('ws://'+location.hostname+':8080/ws');ws.onopen=()=>{$('hud').textContent='Đã kết nối';ws.send('unl:'+(noLimit?1:0))};ws.onclose=()=>{$('hud').textContent='Mất kết nối, thử lại…';setTimeout(open,1000)};
+function open(){ws=new WebSocket('ws://'+location.hostname+':8080/ws');ws.onopen=()=>{$('hud').textContent='Đã kết nối';ws.send('unl:'+(noLimit?1:0));ws.send(soundWeb?'sound:web':'sound:board')};ws.onclose=()=>{$('hud').textContent='Mất kết nối, thử lại…';setTimeout(open,1000)};
  ws.onmessage=e=>{try{const m=JSON.parse(e.data);m.at=performance.now();
-  IP.push(m,m.at);S=m;if(typeof pxIngest==='function')pxIngest(m)}catch{};n++;const t=performance.now();if(t-t0>1000){hz=n*1000/(t-t0);n=0;t0=t}}}
+  IP.push(m,m.at);S=m;if(m.ut>0){BOARD_UT=m.ut;BOARD_UT_AT=m.at}if(typeof pxIngest==='function')pxIngest(m)}catch{};n++;const t=performance.now();if(t-t0>1000){hz=n*1000/(t-t0);n=0;t0=t}}}
 let noLimit=false;$('ul').onclick=()=>{noLimit=!noLimit;$('ul').textContent='Bỏ giới hạn góc: '+(noLimit?'BẬT':'tắt');if(ws&&ws.readyState===1)ws.send('unl:'+(noLimit?1:0))};
 open();for(const [id,m] of [['rst','reset'],['rc','recenter'],['gc','gyrocal'],['sw','swap'],['fr','flipRoll'],['fp','flipPitch'],['fy','flipYaw']])$(id).onclick=()=>ws&&ws.readyState===1&&ws.send(m);
 // ---- Sound. Output is either the board speaker (default) or this device. Same model as Audio.h so both sound alike. ----
-let AC=null,SND=null,soundWeb=false;
+let AC=null,SND=null,soundWeb=true;   // default: the sound plays on this device; the board speaker is the other choice
 function sndInit(){if(AC)return;AC=new (window.AudioContext||window.webkitAudioContext)();
  const master=AC.createGain();master.gain.value=0;master.connect(AC.destination);
  const lim=AC.createDynamicsCompressor();lim.threshold.value=-14;lim.ratio.value=8;lim.connect(master);
@@ -75,6 +75,8 @@ function sndUpdate(S){if(!AC||!SND)return;const t=AC.currentTime,thrust=Math.max
  if(!S.c)SND.crashed=false}
 function setOutput(web){soundWeb=web;$('so').textContent='Âm: '+(web?'thiết bị này':'board');if(ws&&ws.readyState===1)ws.send(web?'sound:web':'sound:board');if(web)sndInit();if(AC&&AC.state==='suspended')AC.resume()}
 $('so').onclick=()=>setOutput(!soundWeb);
+// browsers keep audio locked until the first touch: unlock it then, so the default (this device) is heard without pressing anything
+addEventListener('pointerdown',()=>{if(soundWeb){sndInit();if(AC&&AC.state==='suspended')AC.resume()}},{once:false,passive:true});
 document.addEventListener('pointerdown',()=>{if(soundWeb){sndInit();if(AC&&AC.state==='suspended')AC.resume()}},{passive:true});
 // Keep the screen on while playing. The Wake Lock API only exists on HTTPS (this page is plain HTTP, so it is usually missing).
 // Fallback: a tiny muted looping video fed by a canvas; browsers do not dim the screen during video playback.
@@ -102,7 +104,7 @@ $('menu').onclick=()=>$('btn').classList.toggle('open');
 // fire a tag round from the page too: tap the screen with a second finger, or press Space / Enter (BOOT on the board does the same)
 addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='Enter'){if(ws&&ws.readyState===1)ws.send('fire');e.preventDefault()}});
 cv.addEventListener('dblclick',()=>{if(ws&&ws.readyState===1)ws.send('fire')});
-$('dn').onclick=dayCycle;
+$('dn').onclick=dayCycle;$('ev').onclick=evtCycle;
 $('rt').onclick=()=>{if(GLV)setRetro(!RETRO)};
 // Fullscreen hides the browser address bar. Browsers only allow it after a tap, so the first tap on the scene enters it.
 function goFull(){const e=document.documentElement;if(document.fullscreenElement)return;const f=e.requestFullscreen||e.webkitRequestFullscreen;if(f)try{f.call(e)}catch{}}
@@ -239,7 +241,7 @@ function makeRealWorld(P){
  const SG=(P.siteground||[]).map(g=>{const pts=g.p||g.outer;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{...g,x0,x1,y0,y1}});
  const siteAt=(x,y)=>{let r=null;for(const g of SG){if(x<g.x0||x>g.x1||y<g.y0||y>g.y1)continue;if(g.k==='track'){if(pip(x,y,g.outer)&&!pip(x,y,g.inner))r='track'}else if(pip(x,y,g.p))r=g.k}return r};
  const houseNear=(x,y,r)=>{const gx=Math.floor((x+half)/300),gy=Math.floor((y+half)/300);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=bg.get((gx+i)+':'+(gy+j));if(a)for(const k of a){const b=B[k];if(Math.abs(b.x-x)<b.w/2+b.d/2+r&&Math.abs(b.y-y)<b.w/2+b.d/2+r)return true}}return false};
- return{real:true,rev:P.rev,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
+ return{real:true,rev:P.rev,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],events:P.events||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
   roads,rivers,lakes,buildings:B,houseAt,bld:bg,treerows:P.treerows||[],
   flowerHill:()=>0,valleyDist:(x,y)=>0,onHedge:()=>false,fieldCropAt:(x,y)=>Math.floor(hash2(Math.floor(x/60),Math.floor(y/60),83)*4),
   village:i=>({x:0,y:0,houses:0}),house:()=>({}),VILLAGES:0,pond:()=>({x:0,y:0,r:1}),PONDS:0,VEHICLES:Math.min(10,Math.max(0,RL.length*1)),PAD_R:22,ROAD_HALF,RIVER_HALF:4,PARCEL_X:60,PARCEL_Y:60,ROAD_LIMIT:1e9,
@@ -564,6 +566,181 @@ const DAY_LABEL={auto:'Giờ: tự động',day:'Giờ: ban ngày',night:'Giờ:
 function dayCycle(){DAY_MODE=DAY_MODE==='auto'?'day':DAY_MODE==='day'?'night':'auto';localStorage.setItem('daymode',DAY_MODE)}
 const dayText=()=>{const h=Math.floor(DAYC.hour),m=Math.floor((DAYC.hour-h)*60);return(h<10?'0':'')+h+':'+(m<10?'0':'')+m};
 
+// ---- Timed events. A map file may carry  "events":[{type, id, start, end, x, y, ...}]  (start/end are UTC ISO strings, e.g. "2027-03-14T17:00:00Z"; an event with neither is a TEST event and only shows when forced with the menu button or ?event=<id>).
+// The page decides which are active from the clock; the firmware is not involved, so an event is added or removed just by changing the map and pressing "Update maps".
+// Event types are drawn here. To add a type: write a  EVT_<type>(ob, glow, ev)  below and register it in EVT_DRAW.
+// ob = solid mesh (lit by the sun), glow = emissive mesh (bright at night). Both are the world's own meshes, so events cost nothing extra to draw.
+//
+// Clock: the phone / computer clock if it looks sane (after 2024), otherwise the board's NTP time sent in every packet ("ut"), otherwise no event is active.
+let BOARD_UT=0,BOARD_UT_AT=0;   // last "ut" from the board (UTC seconds) and when it arrived (performance.now)
+function evtNowMs(){const d=Date.now();if(d>1704067200000)return d;   // phone clock is after 2024-01-01: believe it
+ if(BOARD_UT>1700000000)return BOARD_UT*1000+(performance.now()-BOARD_UT_AT);return 0}
+function evtActive(ev){const t=evtNowMs();if(EVT_FORCE===ev.id)return true;if(EVT_FORCE==='off')return false;if(!t)return false;
+ if(!ev.start&&!ev.end)return false;   // no schedule yet = a test event: only the "Sự kiện" button turns it on
+ if(ev.start&&t<Date.parse(ev.start))return false;if(ev.end&&t>Date.parse(ev.end))return false;return true}
+let EVT_FORCE=new URLSearchParams(location.search).get('event')||localStorage.getItem('evtforce')||null;   // ?event=<id> shows one event now, ?event=off hides all (for trying them out)
+function evtList(){return (WD&&WD.events)||[]}
+// the menu button: schedule -> force the first event on now -> all off -> schedule (a way to preview an event before its date)
+function evtCycle(){const l=evtList();if(EVT_FORCE===null)EVT_FORCE=l.length?l[0].id:'off';else if(EVT_FORCE!=='off')EVT_FORCE='off';else EVT_FORCE=null;if(EVT_FORCE)localStorage.setItem('evtforce',EVT_FORCE);else localStorage.removeItem('evtforce');
+ $('ev').textContent='Sự kiện: '+(EVT_FORCE===null?'theo lịch':EVT_FORCE==='off'?'tắt hết':'bật thử')}
+function evtSig(){return evtList().map(e=>e.id+(evtActive(e)?'1':'0')).join('|')}   // changes when an event starts or ends: the world is rebuilt then
+function glEvents(ob,glow,inT){for(const ev of evtList()){if(!evtActive(ev))continue;if(!inT||inT(ev.x,ev.y)){const f=EVT_DRAW[ev.type];if(f)f(ob,glow,ev)}
+  if(ev.scatter){const f=EVT_SCATTER[ev.type];if(f)f(ob,glow,ev,inT)}}}   // scatter: decorations spread over the buildings and trees round the event (each tile draws its own share)
+
+
+// ---- pixel text: 5x7 capitals + Vietnamese marks. evtText(text, cb) calls cb(x0,x1,y0,y1) once per horizontal run of lit pixels (units: 1 pixel, y=0 is the baseline, marks go to y=7..9 and y=-1) and returns the width in pixels.
+const EVF_SRC={A:'01110,10001,10001,11111,10001,10001,10001',B:'11110,10001,10001,11110,10001,10001,11110',C:'01110,10001,10000,10000,10000,10001,01110',D:'11110,10001,10001,10001,10001,10001,11110',
+ E:'11111,10000,10000,11110,10000,10000,11111',F:'11111,10000,10000,11110,10000,10000,10000',G:'01110,10001,10000,10111,10001,10001,01111',H:'10001,10001,10001,11111,10001,10001,10001',I:'01110,00100,00100,00100,00100,00100,01110',
+ J:'00111,00010,00010,00010,00010,10010,01100',K:'10001,10010,10100,11000,10100,10010,10001',L:'10000,10000,10000,10000,10000,10000,11111',M:'10001,11011,10101,10101,10001,10001,10001',N:'10001,11001,10101,10011,10001,10001,10001',
+ O:'01110,10001,10001,10001,10001,10001,01110',P:'11110,10001,10001,11110,10000,10000,10000',Q:'01110,10001,10001,10001,10101,10010,01101',R:'11110,10001,10001,11110,10100,10010,10001',S:'01111,10000,10000,01110,00001,00001,11110',
+ T:'11111,00100,00100,00100,00100,00100,00100',U:'10001,10001,10001,10001,10001,10001,01110',V:'10001,10001,10001,10001,10001,01010,00100',W:'10001,10001,10001,10101,10101,11011,10001',X:'10001,10001,01010,00100,01010,10001,10001',
+ Y:'10001,10001,01010,00100,00100,00100,00100',Z:'11111,00001,00010,00100,01000,10000,11111','!':'00100,00100,00100,00100,00100,00000,00100','0':'01110,10001,10011,10101,11001,10001,01110','1':'00100,01100,00100,00100,00100,00100,01110',
+ '2':'01110,10001,00001,00110,01000,10000,11111','3':'11110,00001,00001,01110,00001,00001,11110','4':'00010,00110,01010,10010,11111,00010,00010','5':'11111,10000,11110,00001,00001,10001,01110','6':'01110,10000,10000,11110,10001,10001,01110',
+ '7':'11111,00001,00010,00100,01000,01000,01000','8':'01110,10001,10001,01110,10001,10001,01110','9':'01110,10001,10001,01111,00001,00001,01110',' ':'00000,00000,00000,00000,00000,00000,00000'};
+const EVF={};for(const k in EVF_SRC)EVF[k]=EVF_SRC[k].split(',').map(r=>parseInt(r,2));EVF['Đ']=EVF.D.map((r,i)=>i===3?31:r);
+const EVM={'\u0300':[[1,8],[2,7]],'\u0301':[[2,7],[3,8]],'\u0309':[[2,8],[3,8],[3,7]],'\u0303':[[1,7],[2,8],[3,7],[4,8]],'\u0302':[[1,7],[2,8],[3,7]],'\u0306':[[1,8],[2,7],[3,8]],'\u0323':[[2,-1]],'\u031B':[[5,6],[5,5]]};
+function evtText(text,cb){const chars=[...text.toUpperCase().normalize('NFC')];let n=0;
+ for(const ch of chars){const x0=n*6;n++;const d=ch==='Đ'?'Đ':ch.normalize('NFD'),base=d[0],g=EVF[base]||EVF[' '],marks=[...d.slice(1)];
+  for(let r=0;r<7;r++){const bits=g[r],y=6-r;let x=0;while(x<5){if(bits&(16>>x)){let e=x;while(e<5&&(bits&(16>>e)))e++;cb(x0+x,x0+e,y,y+1);x=e}else x++}}
+  const shape=marks.some(m=>m==='\u0302'||m==='\u0306');
+  for(const m of marks){const pts=EVM[m];if(!pts)continue;const up=shape&&(m==='\u0300'||m==='\u0301'||m==='\u0309'||m==='\u0303');for(const [px,py] of pts)cb(x0+px+(up?1:0),x0+px+(up?1:0)+1,py+(up?1:0),py+(up?1:0)+1)}}
+ return Math.max(1,n*6-1)}
+function evtTextW(text){return Math.max(1,[...text].length*6-1)}
+// A banner cloth with text on a vertical plane. P(u,v,w)->world; the cloth spans u in [-W/2,W/2], hangs from w=top down 12*p; v is the plane's offset; dir=+1 reads left-to-right along +u (seen from -v), -1 the other way.
+// Letters are 0.1 m in front of the cloth on the viewer's side. g has quad(a,b,c,d,col).
+function evtBanner(g,P,W,top,p,text,cloth,ink,vCloth,dir){const Hc=12*p,bot=top-Hc;g.quad(P(-W/2,vCloth,bot),P(W/2,vCloth,bot),P(W/2,vCloth,top),P(-W/2,vCloth,top),cloth);
+ const tw=evtTextW(text)*p,vL=vCloth-0.1*dir;   // dir=+1: viewer at -v, letters toward -v
+ evtText(text,(x0,x1,y0,y1)=>{const a=dir>0?-tw/2+x0*p:tw/2-x0*p,b=dir>0?-tw/2+x1*p:tw/2-x1*p,w0=bot+0.5*p+(y0+1)*p,w1=bot+0.5*p+(y1+1)*p;g.quad(P(a,vL,w0),P(b,vL,w0),P(b,vL,w1),P(a,vL,w1),ink)})}
+// ---- birthday: a round table with a cake (candles light up at night), a ring of balloons on poles, a banner arch with pennants, ground confetti, and string lights between four posts.
+// ev: x,y (centre, flat ground), scale (1 = 22 m across), accent (optional colour index)
+const BDAY_COL=[[255,70,120],[255,200,50],[70,200,255],[130,230,110],[190,110,255],[255,140,60]];
+function EVT_birthday(ob,glow0,ev){const both={tri:(a,b,c,k)=>{ob.tri(a,b,c,k);glow0.tri(a,b,c,k)},quad:(a,b,c,d,k)=>{ob.quad(a,b,c,d,k);glow0.quad(a,b,c,d,k)},box:(P,k)=>{ob.box(P,k);glow0.box(P,k)}},glow=both;   // banner, flames, bulbs and confetti are drawn in the solid mesh too, so they show by day; at night the emissive copy lights them
+ const x=ev.x,y=ev.y,S=ev.scale||1,K=ev.cake||3.2,KS=S*K,z=glMeshH(x,y),R=Math.max(11*S,3.0*KS+3),rnd=(i)=>{const h=Math.sin((x+i*17.3)*12.9898+(y-i*3.1)*78.233)*43758.5453;return h-Math.floor(h)};
+ // party floor: a flat cream disc with a coloured rim
+ const seg=28;for(let k=0;k<seg;k++){const a0=k/seg*6.2832,a1=(k+1)/seg*6.2832,P=(r,a)=>[x+Math.cos(a)*r,y+Math.sin(a)*r,glMeshH(x+Math.cos(a)*r,y+Math.sin(a)*r)+0.18];
+  ob.tri([x,y,z+0.18],P(R,a0),P(R,a1),[236,224,200]);ob.quad(P(R-0.9,a0),P(R,a0),P(R,a1),P(R-0.9,a1),BDAY_COL[k%BDAY_COL.length])}
+ // table + 3-tier cake, K times a normal cake so it is as big as a building (K=3.2: 18 m tall, 14 m across at the bottom)
+ const zt=z+0.2;glCyl(ob,x,y,zt,zt+1.1*K,2.4*KS,[150,92,56],20);glCyl(ob,x,y,zt+1.1*K,zt+1.25*K,3.0*KS,[250,246,240],20);
+ const tiers=[[2.2,1.6,[255,150,190]],[1.6,1.5,[255,230,150]],[1.0,1.3,[190,230,255]]];let zc=zt+1.25*K;
+ for(const [r,h,c] of tiers){glCyl(ob,x,y,zc,zc+h*K,r*KS,c,20);glCyl(ob,x,y,zc+(h-0.2)*K,zc+h*K,(r+0.12)*KS,[255,255,255],20);zc+=h*K}
+ // candles: 10 round the top tier, each a stick with an emissive flame
+ for(let k=0;k<10;k++){const a=k/10*6.2832,cx=x+Math.cos(a)*0.62*KS,cy=y+Math.sin(a)*0.62*KS,w=0.05*K;glBox3(ob,cx-w,cy-w,zc,cx+w,cy+w,zc+0.55*K,BDAY_COL[k%BDAY_COL.length]);
+  const fl=0.5+0.5*Math.sin(k*1.9);glBox3(glow,cx-0.06*K,cy-0.06*K,zc+0.55*K,cx+0.06*K,cy+0.06*K,zc+0.78*K,[255,Math.floor(190+60*fl),70])}
+ // balloons: 12 poles round the floor, a balloon (octahedron) on a string above each
+ for(let k=0;k<12;k++){const a=k/12*6.2832+0.2,bx=x+Math.cos(a)*(R-1.2),by=y+Math.sin(a)*(R-1.2),bz=glMeshH(bx,by),hh=5.5+rnd(k)*3.5,c=BDAY_COL[k%BDAY_COL.length];
+  glBox3(ob,bx-0.04,by-0.04,bz,bx+0.04,by+0.04,bz+hh,[230,230,235]);const r=1.0+rnd(k+9)*0.35,zb=bz+hh+r;   // the balloon: 8 triangles, the lower half darker
+  const t=[bx,by,zb+r*1.15],bm=[bx,by,zb-r*1.1],p=[[bx+r,by,zb],[bx,by+r,zb],[bx-r,by,zb],[bx,by-r,zb]];
+  for(let i=0;i<4;i++){const u=p[i],v=p[(i+1)&3];ob.tri(t,u,v,c);ob.tri(bm,v,u,gsc(c,0.72))}
+  for(let i=0;i<4;i++){const u=p[i],v=p[(i+1)&3];glow0.tri(t,u,v,c);glow0.tri(bm,v,u,gsc(c,0.72))}}   // the whole balloon is also in the emissive mesh (drawn only at night, same colours): it glows
+ // banner arch: two posts at the "front" (south) of the floor and a strip between them with a pennant string
+ const ax0=x-R*0.9,ax1=x+R*0.9,ay=y-R-3.5,az0=glMeshH(ax0,ay),az1=glMeshH(ax1,ay),ah=10.5;   // the arch stands 3.5 m clear of the floor edge and 10 m tall, so it frames the cake instead of hiding it
+ glBox3(ob,ax0-0.2,ay-0.2,az0,ax0+0.2,ay+0.2,az0+ah,[200,200,210]);glBox3(ob,ax1-0.2,ay-0.2,az1,ax1+0.2,ay+0.2,az1+ah,[200,200,210]);
+ const txt=(ev.text||'CHÚC MỪNG SINH NHẬT!').toUpperCase(),Wb=ax1-ax0,pb=Math.min(0.26,Wb*0.94/evtTextW(txt)),topb=Math.min(az0,az1)+ah-0.5,zb=topb-12*pb,Pb=(u,v,w)=>[(ax0+ax1)/2+u,ay+v,w];
+ evtBanner(glow,Pb,Wb,topb,pb,txt,[235,60,110],[255,255,255],0,1);evtBanner(glow,Pb,Wb,topb,pb,txt,[235,60,110],[255,255,255],0,-1);   // front (south) and back (north) both read correctly
+ for(let k=0;k<20;k++){const u=ax0+(ax1-ax0)*(k+0.5)/20,sag=Math.sin((k+0.5)/20*3.1416)*1.2,zp=zb-0.2-sag;ob.tri([u-0.5,ay,zp],[u+0.5,ay,zp],[u,ay,zp-1.0],BDAY_COL[(k*2)%BDAY_COL.length])}
+ // string lights: four posts at the corners, a sagging line of 24 warm bulbs along each side (emissive)
+ const C=[[R*0.75,R*0.75],[-R*0.75,R*0.75],[-R*0.75,-R*0.75],[R*0.75,-R*0.75]],post=C.map(([dx,dy])=>{const px=x+dx,py=y+dy,pz=glMeshH(px,py);glBox3(ob,px-0.1,py-0.1,pz,px+0.1,py+0.1,pz+6.2,[90,70,60]);return[px,py,pz+6.0]});
+ for(let i=0;i<4;i++){const A=post[i],B=post[(i+1)&3];for(let k=0;k<24;k++){const t=(k+0.5)/24,sag=Math.sin(t*3.1416)*1.5,px=A[0]+(B[0]-A[0])*t,py=A[1]+(B[1]-A[1])*t,pz=A[2]+(B[2]-A[2])*t-sag;
+   glBox3(glow,px-0.12,py-0.12,pz-0.12,px+0.12,py+0.12,pz+0.12,[255,214+(k&3)*10,140]);}}
+ // confetti: small coloured flat squares on the floor
+ for(let k=0;k<90;k++){const a=rnd(k+31)*6.2832,r=Math.sqrt(rnd(k+57))*(R-1.5),cx=x+Math.cos(a)*r,cy=y+Math.sin(a)*r,cz=glMeshH(cx,cy)+0.22,s=0.22,c=BDAY_COL[k%BDAY_COL.length],q=rnd(k+77)*3;
+  glow.quad([cx-s,cy-s*0.6,cz],[cx+s,cy-s*0.6+q*0.02,cz],[cx+s,cy+s*0.6,cz],[cx-s,cy+s*0.6,cz],gsc(c,0.8))}}
+const EVT_DRAW={birthday:EVT_birthday};
+
+// a cylinder (n sides), used by the cake and table
+function glCyl(g,x,y,z0,z1,r,col,n){const top=gsc(col,1.12);for(let k=0;k<n;k++){const a0=k/n*6.2832,a1=(k+1)/n*6.2832,c0=Math.cos(a0),s0=Math.sin(a0),c1=Math.cos(a1),s1=Math.sin(a1);
+ g.quad([x+c0*r,y+s0*r,z0],[x+c1*r,y+s1*r,z0],[x+c1*r,y+s1*r,z1],[x+c0*r,y+s0*r,z1],col);g.tri([x,y,z1],[x+c0*r,y+s0*r,z1],[x+c1*r,y+s1*r,z1],top)}}
+
+// ---- "HAPPY BIRTHDAY" greeting on the screen, shown while a birthday event is active and the camera is within 450 m of it. It is HTML, so it needs no font in the 3D scene.
+function evtGreeting(d){let el=document.getElementById('evg');if(!el){el=document.createElement('div');el.id='evg';el.style.cssText='position:fixed;left:50%;top:15%;transform:translateX(-50%);z-index:30;pointer-events:none;font:700 clamp(18px,4.4vw,38px) system-ui;color:#fff;text-shadow:0 0 12px #ff5a8c,0 2px 4px #000;text-align:center;display:none;white-space:pre-line';document.body.appendChild(el)}
+ let msg='';for(const ev of evtList())if(ev.type==='birthday'&&evtActive(ev)&&Math.hypot(ev.x-d[0],ev.y-d[1])<450){msg=ev.text||'CHÚC MỪNG SINH NHẬT!';break}
+ if(el.textContent!==msg){el.textContent=msg;el.style.display=msg?'block':'none'}}
+
+// ---- scattered decoration: ev.scatter = {radius (m round ev.x,y), houses (0..1 share of buildings), trees (0..1 share of trees)}.
+// Which building or tree gets one is decided by a hash of its position, so it is the same on every visit and in every tile.
+const evH=(x,y,k)=>{const h=Math.sin(x*12.9898+y*78.233+k*37.719)*43758.5453;return h-Math.floor(h)};
+function evtRoofH(h){return h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))}   // eave height of glHouse (walls up to here, then the roof)
+function EVT_birthday_scatter(ob,glow0,ev,inT){const sc=ev.scatter,R=sc.radius||500,both={tri:(a,b,c,k)=>{ob.tri(a,b,c,k);glow0.tri(a,b,c,k)},quad:(a,b,c,d,k)=>{ob.quad(a,b,c,d,k);glow0.quad(a,b,c,d,k)}};
+ const nh=WD.cyber?1e9:(typeof glParams==='function'?glParams().nh:1e9);
+ // houses: a string of pennants along the front eave and a cluster of 3 balloons on a pole at one roof corner
+ if(sc.houses>0)for(let i=0;i<WD.buildings.length;i++){const b=WD.buildings[i];if(inT&&!inT(b.x,b.y))continue;if(Math.abs(b.x)>=nh||Math.abs(b.y)>=nh)continue;if(Math.hypot(b.x-ev.x,b.y-ev.y)>R)continue;if(evH(b.x,b.y,5)>sc.houses)continue;
+  const h=WD.houseAt(i);if(h.w<4||h.d<4)continue;const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2,wh=evtRoofH(h);let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
+  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],n=Math.max(3,Math.floor(h.w/1.3)),r0=evH(b.x,b.y,11);
+  if(h.w>=7&&h.lv>=1&&evH(b.x,b.y,21)<(sc.banners===undefined?0.5:sc.banners)){const wishes=ev.wishes||['SINH NHẬT VUI VẺ!','CHÚC MỪNG SINH NHẬT','HAPPY BIRTHDAY!','TUỔI MỚI RỰC RỠ!'],t=wishes[Math.floor(evH(b.x,b.y,23)*wishes.length)],Wb=Math.min(h.w-1.2,evtTextW(t)*0.3),pp=Wb/evtTextW(t),topw=Math.max(3.0,wh-0.6),vv=-hd-0.1,cl=BDAY_COL[Math.floor(evH(b.x,b.y,27)*BDAY_COL.length)];
+   evtBanner(both,P,Wb,topw,pp,t,[Math.min(255,cl[0]*1.0+30),Math.min(255,cl[1]*1.0+30),Math.min(255,cl[2]*1.0+30)],[30,20,40],vv-0.2,1);
+   for(const e of[-1,1]){ob.quad(P(e*Wb/2-0.07,vv-0.02,topw),P(e*Wb/2+0.07,vv-0.02,topw),P(e*Wb/2+0.07,vv-0.02,topw+0.5),P(e*Wb/2-0.07,vv-0.02,topw+0.5),[70,60,60])}}
+  for(let k=0;k<n;k++){const u0=-hw+h.w*k/n,u1=-hw+h.w*(k+1)/n,um=(u0+u1)/2,sag=Math.sin((k+0.5)/n*3.1416)*0.5,w0=wh-0.15-sag,col=BDAY_COL[(k+Math.floor(r0*6))%BDAY_COL.length];both.tri(P(u0,-hd-0.1,w0),P(u1,-hd-0.1,w0),P(um,-hd-0.1,w0-1.4),col)}
+  const cu=(r0<0.5?1:-1)*hw*0.8,cv=hd*0.8,px=P(cu,cv,wh),pole=3.2+r0*1.5;ob.tri(P(cu-0.05,cv,wh),P(cu+0.05,cv,wh),P(cu,cv,wh+pole),[225,225,230]);ob.tri(P(cu,cv-0.05,wh),P(cu,cv+0.05,wh),P(cu,cv,wh+pole),[225,225,230]);
+  for(let k=0;k<3;k++){const a=k*2.1+r0*6,bx=cu+Math.cos(a)*0.85,bv=cv+Math.sin(a)*0.85,bz=wh+pole+0.7+k*0.55,rr=0.8,col=BDAY_COL[(k*2+Math.floor(r0*6))%BDAY_COL.length],t=P(bx,bv,bz+rr*1.15),bt=P(bx,bv,bz-rr*1.1),m=[P(bx+rr,bv,bz),P(bx,bv+rr,bz),P(bx-rr,bv,bz),P(bx,bv-rr,bz)];
+   for(let q=0;q<4;q++){ob.tri(t,m[q],m[(q+1)&3],col);ob.tri(bt,m[(q+1)&3],m[q],gsc(col,0.72));glow0.tri(t,m[q],m[(q+1)&3],col);glow0.tri(bt,m[(q+1)&3],m[q],gsc(col,0.72))}}}
+ // trees: 4 small coloured lights hung in the canopy (solid by day, emissive at night)
+ if(sc.trees>0||sc.gifts>0){const BS=64,x0=inT&&inT.x0!==undefined?inT.x0:ev.x-R,x1=inT&&inT.x1!==undefined?inT.x1:ev.x+R,y0=inT&&inT.y0!==undefined?inT.y0:ev.y-R,y1=inT&&inT.y1!==undefined?inT.y1:ev.y+R;
+  for(let bx=Math.floor(Math.max(x0,ev.x-R)/BS);bx<=Math.floor(Math.min(x1,ev.x+R)/BS);bx++)for(let by=Math.floor(Math.max(y0,ev.y-R)/BS);by<=Math.floor(Math.min(y1,ev.y+R)/BS);by++){const blk=objBlock(bx,by,BS);
+   for(const o of blk.trees){if(inT&&!inT(o.x,o.y))continue;if(Math.abs(o.x)>=nh||Math.abs(o.y)>=nh)continue;if(Math.hypot(o.x-ev.x,o.y-ev.y)>R)continue;const withLights=evH(o.x,o.y,9)<=sc.trees,withGift=evH(o.x,o.y,31)<(sc.gifts===undefined?0.12:sc.gifts);if(!withLights&&!withGift)continue;
+    const z=glMeshH(o.x,o.y),rr=o.s*0.36,zc=z+o.s*(o.conifer?0.45:0.62),q0=evH(o.x,o.y,13)*6.28;
+    if(withGift){const ng=1+Math.floor(evH(o.x,o.y,33)*3);for(let g=0;g<ng;g++){const a=q0+g*2.3,gx=o.x+Math.cos(a)*(0.9+g*0.35),gy=o.y+Math.sin(a)*(0.9+g*0.35),gz=glMeshH(gx,gy),sz=0.38+evH(gx,gy,35)*0.3,c1=BDAY_COL[Math.floor(evH(gx,gy,37)*BDAY_COL.length)],c2=BDAY_COL[(Math.floor(evH(gx,gy,37)*BDAY_COL.length)+3)%BDAY_COL.length];
+      glBox3(ob,gx-sz,gy-sz,gz,gx+sz,gy+sz,gz+sz*1.5,c1);glBox3(ob,gx-sz*0.2,gy-sz-0.01,gz,gx+sz*0.2,gy+sz+0.01,gz+sz*1.5+0.01,c2);glBox3(ob,gx-sz-0.01,gy-sz*0.2,gz,gx+sz+0.01,gy+sz*0.2,gz+sz*1.5+0.01,c2);   // box with a ribbon cross
+      glBox3(ob,gx-sz*0.5,gy-sz*0.12,gz+sz*1.5,gx+sz*0.5,gy+sz*0.12,gz+sz*1.5+sz*0.35,c2);glBox3(ob,gx-sz*0.12,gy-sz*0.5,gz+sz*1.5,gx+sz*0.12,gy+sz*0.5,gz+sz*1.5+sz*0.35,c2)}}   // the bow
+    if(withLights)for(let k=0;k<4;k++){const a=q0+k*1.57,lx=o.x+Math.cos(a)*rr*(0.8+0.2*(k&1)),ly=o.y+Math.sin(a)*rr*(0.8+0.2*(k&1)),lz=zc+(k&1?0.35:-0.3)*o.s*0.3,e=0.3,col=BDAY_COL[(k+Math.floor(q0))%BDAY_COL.length];
+     both.tri([lx-e,ly,lz-e],[lx+e,ly,lz-e],[lx,ly+e*0.5,lz+e],col);both.tri([lx,ly-e*0.5,lz-e],[lx,ly+e*0.5,lz-e],[lx,ly,lz+e],gsc(col,0.8))}}}}}
+const EVT_SCATTER={birthday:EVT_birthday_scatter};
+
+// ---- event clock: real time, or a fixed second with ?evt_fix=<seconds> (to look at one moment of an animation) ----
+const EVT_T_FIX=(()=>{const v=new URLSearchParams(location.search).get('evt_fix');return v===null?null:+v})();
+const evHash=(i,k)=>{const h=Math.sin(i*12.9898+k*78.233)*43758.5453;return h-Math.floor(h)};
+function evtT(now){return EVT_T_FIX!==null?EVT_T_FIX:now/1000}
+function evtTower(h){return (WD.sites||[]).find(s=>s.kind==='tower'&&Math.hypot(s.x-h.x,s.y-h.y)<3)}
+// a tower named in an active event's "hearts" list: its windows are not lit statically (the heart below lights them)
+let EVT_NOLIT=false;
+function evtHeartSite(b){for(const ev of evtList()){if(!ev.hearts||!evtActive(ev))continue;for(const h of ev.hearts)if(Math.hypot(h.x-b.x,h.y-b.y)<3)return h}return null}
+
+// ---- HEART OF WINDOWS on the towers: one pink window per heart cell, on both long faces. A dot grows into a small heart, swells to the biggest heart the facade fits, then shrinks to a dot again (period 9 s).
+// The windows are the tower's real window grid (3.2 m apart, 3.4 m per floor), so the heart is made of the same lit windows the building has. Drawn every frame in a small dynamic emissive mesh (night only).
+function glEvDynamic(g,now){const t=evtT(now);for(const ev of evtList()){if(!ev.hearts||!evtActive(ev))continue;for(const h of ev.hearts){const b=evtTower(h);if(!b||Math.hypot(cam.x-b.x,cam.y-b.y)>1100)continue;evtHeart(g,b,t,h)}}}
+function evtHeart(g,b,t,h){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,fl=Math.max(3,b.lv),rows=fl-1,n=Math.max(2,Math.floor((b.w-2)/3.2));let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
+ const P=(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w],u0=-hw+1,u1=hw-1,per=h.period||9,ph=(t/per)%1,sz=0.5-0.5*Math.cos(ph*6.2832),cx=(n-1)/2,cy=(rows-1)/2,Rr=Math.max(1,cy/1.125),pulse=0.88+0.12*Math.sin(t*5);
+ const col=[Math.floor(255*pulse),Math.floor(64*pulse),Math.floor(112*pulse)];
+ for(let r=0;r<rows;r++)for(let i=0;i<n;i++){let lit=Math.abs(i-cx)<=0.5&&Math.abs(r-cy)<=0.5;   // the centre cell is always lit: that is the dot
+  if(!lit&&sz>=0.2){const x=(i-cx)/Rr/sz,y=(r-cy)/Rr/sz+0.125,q=x*x+y*y-1;lit=q*q*q-x*x*y*y*y<=0}   // heart curve (x^2+y^2-1)^3 = x^2 y^3, scaled by sz
+  if(!lit)continue;const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*3.4;for(const v of[-hd-0.12,hd+0.12])g.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+1.7),P(u-0.7,v,w0+1.7),col)}}
+
+// ---- FIREWORKS: `salvo` rockets per period (default 3), all inside the burst area `spread` (a disc of 40 m radius = about a quarter of the square), each with its own offset in time so they do not all fire together.
+// ---- FIREWORKS (2D canvas, drawn over the 3D scene). ev.fireworks = {x,y (centre of the square the bursts happen over), spread (m round it, default 40), above (m above the roof of the tallest "hearts" tower, default 12), period (s between bursts, default 1.25)}.
+// A rocket climbs from the square, then 44 sparks fly out with drag and a little gravity. Everything is a function of time, nothing is stored. The bursts are over the SQUARE, only their height follows the two towers.
+function evtFwTop(ev){let top=-1e9;for(const h of ev.hearts||[]){const b=evtTower(h);if(b){const fl=Math.max(3,b.lv);top=Math.max(top,terrainH(b.x,b.y)+fl*3.4+(fl>=9?4:0))}}return top>-1e8?top:terrainH(ev.x,ev.y)+45}
+function evtFireworks(now,W,H,gx){gx=gx||g;const evs=evtList().filter(e=>e.fireworks&&evtActive(e));if(!evs.length)return;const t=evtT(now);gx.save();gx.globalCompositeOperation='lighter';gx.lineCap='round';
+ for(const ev of evs){if(Math.hypot(cam.x-(ev.fireworks.x===undefined?ev.x:ev.fireworks.x),cam.y-(ev.fireworks.y===undefined?ev.y:ev.fireworks.y))>1300)continue;const fw=ev.fireworks,fx0=fw.x===undefined?ev.x:fw.x,fy0=fw.y===undefined?ev.y:fw.y,zc=evtFwTop(ev)+(fw.above===undefined?12:fw.above),spread=fw.spread||40,P=fw.period||1.25,salvo=fw.salvo||3,dayK=0.35+0.65*DAYC.night;
+  for(let n0=Math.floor(t/P)-3;n0<=Math.floor(t/P);n0++)for(let m=0;m<salvo;m++){const i=n0*8+m,a=t-n0*P-m*(P/salvo)*1.0-evHash(i,77)*0.35;if(a<0||a>4.4)continue;
+   const r=k=>{const h=Math.sin((i*13.17+k*7.31+ev.x)*12.9898+(ev.y+k)*78.233)*43758.5453;return h-Math.floor(h)};
+   const ang=r(1)*6.2832,rad=Math.sqrt(r(2))*spread,bx=fx0+Math.cos(ang)*rad,by=fy0+Math.sin(ang)*rad,g0=terrainH(bx,by),hue=Math.floor(r(3)*360),zb2=zc+(r(5)-0.5)*7;   // each burst a little higher or lower than the others (+-3.5 m)
+   if(a<0.8){const f=q=>1-(1-q)*(1-q),c=project([bx,by,g0+(zb2-g0)*f(a/0.8)],cam,W,H),c2=project([bx,by,g0+(zb2-g0)*f(Math.max(0,a-0.12)/0.8)],cam,W,H);   // the rocket and its short tail
+    if(c&&c2){gx.strokeStyle=`rgba(255,230,170,${0.85*dayK})`;gx.lineWidth=Math.max(1.5,0.25*0.9*H/c[2]);gx.beginPath();gx.moveTo(c2[0],c2[1]);gx.lineTo(c[0],c[1]);gx.stroke()}continue}
+   const tau=a-0.8,life=Math.max(0,1-tau/3.4),cc=project([bx,by,zb2],cam,W,H);
+   if(tau<0.3&&cc){const rr=Math.max(16,4.5*0.9*H/cc[2]*(0.4+tau*3)),gr=gx.createRadialGradient(cc[0],cc[1],0,cc[0],cc[1],rr);gr.addColorStop(0,`rgba(255,255,255,${(1-tau/0.3)*dayK})`);gr.addColorStop(1,`hsla(${hue},100%,60%,0)`);gx.fillStyle=gr;gx.beginPath();gx.arc(cc[0],cc[1],rr,0,7);gx.fill()}   // the flash of the burst
+   for(let k=0;k<44;k++){const u=(k+0.5)/44,zd=1-2*u,an=k*2.39996+r(4)*6.28,rr=Math.sqrt(1-zd*zd),dx=rr*Math.cos(an),dy=rr*Math.sin(an),sp=16+12*r(10+k),pos=tt=>{const d1=(1-Math.exp(-0.9*tt))/0.9*sp;return[bx+dx*d1,by+dy*d1,zb2+zd*d1-1.4*tt*tt]};
+    const s1=project(pos(tau),cam,W,H),s0=project(pos(Math.max(0,tau-0.09)),cam,W,H);if(!s1||!s0)continue;
+    const al=life*life*(0.65+0.35*Math.sin(tau*38+k*1.7))*dayK;gx.strokeStyle=k%3===0?`rgba(255,250,235,${al})`:`hsla(${(hue+(k%2)*35)%360},100%,${62+10*(k%3)}%,${al})`;gx.lineWidth=Math.max(2.2,0.34*0.9*H/s1[2]);gx.beginPath();gx.moveTo(s0[0],s0[1]);gx.lineTo(s1[0],s1[1]);gx.stroke()}}}
+ gx.restore()}
+
+// firework sound: called once per burst at the moment it goes off. level 0..1 falls with the distance from the camera (full inside 60 m, a quarter at 600 m, silent past 1400 m).
+let EVT_BANG_SEEN=new Map(),EVT_BANG_LAST=0,EVT_NOISE=null;
+function evtBangLevel(bx,by,bz){const d=Math.hypot(cam.x-bx,cam.y-by,(cam.z||0)-bz);return d>1400?0:Math.max(0,Math.min(1,60/Math.max(60,d)))*(d>600?0.5:1)}
+function evtBang(level){if(level<0.04)return;const lv=Math.round(level*100);
+ if(typeof soundWeb!=='undefined'&&soundWeb){if(!AC)sndInit();if(!AC)return;if(AC.state==='suspended')AC.resume();const t=AC.currentTime,vol=Math.pow(Math.max(0,Math.min(1,((typeof S!=='undefined'&&S&&S.sv)||60)/100)),2);
+  if(!EVT_NOISE){EVT_NOISE=AC.createBuffer(1,AC.sampleRate*1.4,AC.sampleRate);const c=EVT_NOISE.getChannelData(0);for(let i=0;i<c.length;i++)c[i]=Math.random()*2-1}
+  const out=AC.createGain();out.gain.value=0.9*level*vol;out.connect(AC.destination);
+  const o=AC.createOscillator();o.type='sine';o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(40,t+0.5);const og=AC.createGain();og.gain.setValueAtTime(1,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.6);o.connect(og);og.connect(out);o.start(t);o.stop(t+0.65);   // the thump
+  const n=AC.createBufferSource();n.buffer=EVT_NOISE;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.setValueAtTime(2600,t);f.frequency.exponentialRampToValueAtTime(500,t+0.5);f.Q.value=0.6;const ng=AC.createGain();ng.gain.setValueAtTime(1.1,t);ng.gain.exponentialRampToValueAtTime(0.001,t+0.7);n.connect(f);f.connect(ng);ng.connect(out);n.start(t);n.stop(t+0.8);   // the crack
+  for(let k=0;k<9;k++){const tt=t+0.25+Math.random()*1.1,p=AC.createBufferSource();p.buffer=EVT_NOISE;const pf=AC.createBiquadFilter();pf.type='highpass';pf.frequency.value=3500+Math.random()*2500;const pg=AC.createGain();pg.gain.setValueAtTime(0.0001,tt);pg.gain.linearRampToValueAtTime(0.35*Math.random()+0.1,tt+0.004);pg.gain.exponentialRampToValueAtTime(0.0005,tt+0.06);p.connect(pf);pf.connect(pg);pg.connect(out);p.start(tt,Math.random()*0.8);p.stop(tt+0.08)}   // the crackle tail
+ }else if(ws&&ws.readyState===1)ws.send('bang:'+lv)}
+// look at the bursts that went off since the last frame and play one bang each (the sound is delayed by the distance at 340 m/s like real thunder, capped at 2 s)
+function evtBangScan(now){if(EVT_T_FIX!==null)return;const evs=evtList().filter(e=>e.fireworks&&evtActive(e));if(!evs.length)return;const t=evtT(now),nowMs=performance.now();
+ for(const ev of evs){const fw=ev.fireworks,fx0=fw.x===undefined?ev.x:fw.x,fy0=fw.y===undefined?ev.y:fw.y,zc=evtFwTop(ev)+(fw.above===undefined?12:fw.above),spread=fw.spread||40,P=fw.period||1.25,salvo=fw.salvo||3;
+  for(let n0=Math.floor(t/P)-2;n0<=Math.floor(t/P);n0++)for(let m=0;m<salvo;m++){const i=n0*8+m,a=t-n0*P-m*(P/salvo)-evHash(i,77)*0.35;if(a<0.8||a>1.6)continue;const key=ev.id+':'+i;if(EVT_BANG_SEEN.has(key))continue;EVT_BANG_SEEN.set(key,nowMs);
+   const r=k=>{const h=Math.sin((i*13.17+k*7.31+ev.x)*12.9898+(ev.y+k)*78.233)*43758.5453;return h-Math.floor(h)},ang=r(1)*6.2832,rad=Math.sqrt(r(2))*spread,bx=fx0+Math.cos(ang)*rad,by=fy0+Math.sin(ang)*rad,zz=zc+(r(5)-0.5)*7,lv=evtBangLevel(bx,by,zz);
+   if(lv>0.04&&nowMs-EVT_BANG_LAST>60){EVT_BANG_LAST=nowMs;const dl=Math.min(2000,Math.hypot(cam.x-bx,cam.y-by)/340*1000)-(a-0.8)*1000;setTimeout(()=>evtBang(lv),Math.max(0,dl))}}}
+ if(EVT_BANG_SEEN.size>60)for(const [k,v] of EVT_BANG_SEEN)if(nowMs-v>8000)EVT_BANG_SEEN.delete(k)}
+
 // Night City has 4584 vehicle lanes, most of them 3 m apart and parallel: drawn as separate strips they pile up into a 200k-triangle mess. glLaneDup(pts) is true when most of a lane lies within
 // 5 m of a lane that was already drawn in this build (a 6 m grid remembers where strips have been), so it is skipped. The first lane of a street wins.
 const LANE_SEEN=new Map();let LANE_WD=null;
@@ -648,15 +825,15 @@ vec3 retro(vec3 c){int x=int(mod(gl_FragCoord.x,4.)),y=int(mod(gl_FragCoord.y,4.
 const GLS={
 vs:`#version 300 es
 precision highp float;
-layout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;
+layout(location=0) in vec3 aPos;layout(location=1) in vec4 aCol;   // aCol.a: 1 = a cyber building wall (gets the lit-window grid), 0 = everything else
 uniform vec3 uCam;uniform vec4 uRot;uniform vec4 uProj;
-out vec3 vW;out vec3 vCol;
+out vec3 vW;out vec3 vCol;out float vFl;
 void main(){vec3 d=aPos-uCam;float rx=d.x*uRot.x-d.y*uRot.y,dep=d.x*uRot.y+d.y*uRot.x,q1=d.z*uRot.z+dep*uRot.w,q2=dep*uRot.z-d.z*uRot.w;
- gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol;}`,
+ gl_Position=vec4(uProj.x*rx,1.8*q1+uProj.y*q2,uProj.z*q2+uProj.w,q2);vW=aPos;vCol=aCol.rgb;vFl=aCol.a;}`,
 fs:`#version 300 es
 precision highp float;
 precision mediump sampler2D;
-in vec3 vW;in vec3 vCol;out vec4 o;
+in vec3 vW;in vec3 vCol;in float vFl;out vec4 o;
 uniform vec3 uCam;uniform int uMode;uniform sampler2D uTex;uniform vec4 uBox;uniform vec3 uSky;uniform vec3 uLight;uniform float uNight;uniform float uNeon;
 uniform highp sampler2DShadow uSh;uniform mat4 uLP;uniform vec3 uSun;uniform float uShAmt,uShTs,uShOn;
 `+GPAL+`
@@ -688,7 +865,7 @@ void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,uCam-vW)<0.)n=-n
  if(uNight>0.){
   vec3 sd=floor(vec3((vW.x+vW.y)*0.55,(vW.x-vW.y)*0.55,vW.z/3.4));float hsh=fract(sin(dot(sd,vec3(12.9898,78.233,37.719)))*43758.5453),h2=fract(hsh*57.31);
   float side=1.-smoothstep(0.35,0.7,abs(n.z));
-  if(uMode==2){   // buildings, trees, vehicles. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
+  if(uMode==2&&uNeon>0.&&vFl>0.5){   // cyber BUILDINGS only (not trees, hedges, lamps, props). Other maps light their real windows from emissive quads. Lit windows are a grid on the wall: a window is 2.6 m wide, a floor is 3.4 m. The wall's own axis is the face's horizontal direction
    // (the cross product of the normal with up), so a wall at any angle has a straight grid - the old (x+y, x-y) grid was only right for walls at 45 degrees.
    vec2 ax=normalize(vec2(-n.y,n.x));float u=dot(vW.xy,ax);float fl=vW.z/3.4;vec2 gc=vec2(floor(u/2.6),floor(fl));
    float cell=fract(sin(dot(vec3(gc,floor(dot(vW.xy,vec2(.17,.31)))),vec3(12.9898,78.233,37.719)))*43758.5453),c2=fract(cell*57.31);
@@ -712,9 +889,11 @@ void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Posit
 sfs:`#version 300 es
 precision highp float;uniform vec2 uHz;uniform vec3 uSkyTop;uniform vec3 uSkyMid;uniform vec3 uSkyLow;uniform float uNight;out vec4 o;
 `+GPAL+`
+uniform vec3 uView;   // x: camera yaw (rad), y: pixels per radian, z: screen centre x
 void main(){float y=uHz.x-gl_FragCoord.y,t=clamp(y/uHz.y,0.,1.);vec3 a=uSkyTop,b=uSkyMid,c=uSkyLow;
  vec3 col=t<0.7?mix(a,b,t/0.7):mix(b,c,(t-0.7)/0.3);
- if(uNight>0.){vec2 g=floor(gl_FragCoord.xy/3.);float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
+ if(uNight>0.){float az=uView.x+atan((gl_FragCoord.x-uView.z)/uView.y),el=(uHz.y-y)/uView.y;   // direction of this pixel in the world: stars stay put when the camera turns
+  vec2 g=floor(vec2(az*uView.y/3.,el*uView.y/3.));float h=fract(sin(dot(g,vec2(12.9898,78.233)))*43758.5453);if(h>0.9965&&t<0.8)col+=vec3(.9)*uNight*(0.5+0.5*fract(h*97.));}if(uRetro==1)col=retro(col);o=vec4(col,1.);}`};
 function glProg(gl,vs,fs){const mk=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x};
  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
  const U={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;U[nm]=gl.getUniformLocation(p,nm)}return{p,U}}
@@ -731,12 +910,12 @@ function setRetro(on){RETRO=on;localStorage.setItem('retro',on?'1':'0');glResize
 function Geo(cap){this.n=0;this.cap=Math.max(16,Math.ceil(cap||4096));   // always a whole number of vertices (a fractional size breaks the typed array)
  this.buf=new ArrayBuffer(this.cap*16);this.f=new Float32Array(this.buf);this.u=new Uint8ClampedArray(this.buf)}
 Geo.prototype.v=function(x,y,z,c){if(this.n>=this.cap){const nb=new ArrayBuffer(Math.ceil(this.cap)*32);new Uint8Array(nb).set(new Uint8Array(this.buf));this.buf=nb;this.f=new Float32Array(nb);this.u=new Uint8ClampedArray(nb);this.cap*=2}
- const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2]};
+ const i=this.n++,j=i*4,k=i*16+12;this.f[j]=x;this.f[j+1]=y;this.f[j+2]=z;this.u[k]=c[0];this.u[k+1]=c[1];this.u[k+2]=c[2];this.u[k+3]=this.flag||0};
 Geo.prototype.tri=function(a,b,c,col){this.v(a[0],a[1],a[2],col);this.v(b[0],b[1],b[2],col);this.v(c[0],c[1],c[2],col)};
 Geo.prototype.quad=function(a,b,c,d,col){this.tri(a,b,c,col);this.tri(a,c,d,col)};
 Geo.prototype.box=function(P,col){this.quad(P[0],P[1],P[5],P[4],col);this.quad(P[1],P[2],P[6],P[5],col);this.quad(P[2],P[3],P[7],P[6],col);this.quad(P[3],P[0],P[4],P[7],col);this.quad(P[4],P[5],P[6],P[7],col)};
 function glUpload(geo,dynamic,into){const gl=GLV.gl;let m=into;if(!m){m={vao:gl.createVertexArray(),vb:gl.createBuffer(),n:0};gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);
-  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,16,12)}
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,4,gl.UNSIGNED_BYTE,true,16,12)}
  gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(geo.buf,0,geo.n*16),dynamic?gl.DYNAMIC_DRAW:gl.STATIC_DRAW);m.n=geo.n;gl.bindVertexArray(null);return m}
 function glFree(m){if(m&&GLV){GLV.gl.deleteVertexArray(m.vao);GLV.gl.deleteBuffer(m.vb)}}
 function glDraw(m){if(!m||!m.n)return;const gl=GLV.gl;gl.bindVertexArray(m.vao);gl.drawArrays(gl.TRIANGLES,0,m.n)}
@@ -815,7 +994,12 @@ const GROW=[[222,210,186],[206,176,150],[196,206,196],[226,196,160],[210,214,222
 // Cyberpunk towers (map theme 'cyber'): dark glass and steel, a wider podium, a stepped glass crown. Heights come from the pack (h.top, metres); the box footprint is the physics box.
 const GCY=[[38,30,64],[28,40,70],[62,30,58],[30,60,74],[50,36,80],[30,38,68],[70,36,62]],GCYG=[[90,170,230],[190,110,230],[80,220,210]];
 const GLOW_BUDGET={lite:false};   // set by the tile builder: when a tile holds many tall towers, their glass bands are made 3x sparser
-function glCyberTower(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
+// A lit window: an emissive warm quad 5 cm in front of a real window, on ~55% of them. WLG is the emissive mesh the tile builder is filling (drawn only at night, always bright).
+let WLG=null;
+function glWinLit(P,u0,u1,v,w0,w1,sg){if(!WLG||EVT_NOLIT)return;const a=P(u0,v,w0),hs=Math.sin(a[0]*12.9898+a[1]*78.233+a[2]*37.719)*43758.5453,f=hs-Math.floor(hs);if(f>0.55)return;
+ const vv=v+sg*0.05,k=0.72+0.28*((f*7.3)%1),col=[Math.floor(255*k),Math.floor(205*k),Math.floor(120*k)];WLG.quad(P(u0,vv,w0),P(u1,vv,w0),P(u1,vv,w1),P(u0,vv,w1),col)}
+function glCyberTower(geo,h,ad){geo.flag=255;try{glCyberTower0(geo,h,ad)}finally{geo.flag=0}}
+function glCyberTower0(geo,h,ad){const c=Math.cos(h.rot),s=Math.sin(h.rot),hw=h.w/2,hd=h.d/2;let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(h.x+q[0]*c-q[1]*s,h.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[h.x+u*c-v*s,h.y+u*s+v*c,z+w],T=Math.max(6,h.top||h.lv*3.2),k=Math.floor(h.wall*5)%5,wall=GCY[k],edge=[wall[0]*0.55,wall[1]*0.55,wall[2]*0.55];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
   geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.8));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.85));geo.quad(A2,B2,C2,D2,roof||edge)};
@@ -835,11 +1019,11 @@ function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Ma
   if(ridgeAlongU){const R1=P(-hw,0,wh+rh),R2=P(hw,0,wh+rh);geo.quad(A2,B2,R2,R1,rc);geo.quad(D2,C2,R2,R1,gsc(rc,0.8));geo.tri(A2,D2,R1,wc);geo.tri(B2,C2,R2,gsc(wc,0.85))}
   else{const R1=P(0,-hd,wh+rh),R2=P(0,hd,wh+rh);geo.quad(B2,C2,R2,R1,rc);geo.quad(A2,D2,R2,R1,gsc(rc,0.8));geo.tri(A2,B2,R1,wc);geo.tri(D2,C2,R2,gsc(wc,0.85))}};
  const door=(u0,u1,hh,col)=>{const dd=-hd-0.05;geo.quad(P(u0,dd,0),P(u1,dd,0),P(u1,dd,hh),P(u0,dd,hh),col)};
- const windows=(rows,wh,col)=>{const n=Math.max(1,Math.floor(h.w/3.2)),dd=-hd-0.05;for(let r=0;r<rows;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.1+r*3.0;{const w=P(u,dd,z0),cc=col&&WD.cyber?col:gwin(w[0],w[1],w[2]);geo.quad(P(u-0.55,dd,z0),P(u+0.55,dd,z0),P(u+0.55,dd,z0+1.1),P(u-0.55,dd,z0+1.1),cc)}}};
+ const windows=(rows,wh,col)=>{const n=Math.max(1,Math.floor(h.w/3.2)),dd=-hd-0.05;for(let r=0;r<rows;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.1+r*3.0;{const w=P(u,dd,z0),cc=col&&WD.cyber?col:gwin(w[0],w[1],w[2]);geo.quad(P(u-0.55,dd,z0),P(u+0.55,dd,z0),P(u+0.55,dd,z0+1.1),P(u-0.55,dd,z0+1.1),cc);glWinLit(P,u-0.55,u+0.55,dd,z0,z0+1.1,-1)}}};
  // ridge runs along the long side
  const alongU=h.w>=h.d;
  if(ty===5){const pub=GPUB[h.lmk]||GPUB.civic,fl=Math.max(1,h.lv||2),wh=fl*3.4;prism(-1.5,wh,fl>=3?0.6:1.6,pub[0],pub[1],alongU);
-  const gl=[96,126,150];const n=Math.max(2,Math.floor(h.w/3));for(let r=0;r<fl;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.0+r*3.4,dd=-hd-0.05;{const w=P(u,dd,z0);geo.quad(P(u-0.7,dd,z0),P(u+0.7,dd,z0),P(u+0.7,dd,z0+1.5),P(u-0.7,dd,z0+1.5),gwin(w[0],w[1],w[2]))}}
+  const gl=[96,126,150];const n=Math.max(2,Math.floor(h.w/3));for(let r=0;r<fl;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=1.0+r*3.4,dd=-hd-0.05;{const w=P(u,dd,z0);geo.quad(P(u-0.7,dd,z0),P(u+0.7,dd,z0),P(u+0.7,dd,z0+1.5),P(u-0.7,dd,z0+1.5),gwin(w[0],w[1],w[2]));glWinLit(P,u-0.7,u+0.7,dd,z0,z0+1.5,-1)}}
   geo.quad(P(-1.4,-hd-0.05,0),P(1.4,-hd-0.05,0),P(1.4,-hd-0.05,2.6),P(-1.4,-hd-0.05,2.6),[70,50,40]);return}
  if(ty===6){   // stilt house: raised floor on posts, steep roof with a gable end, open or boarded space below
   const sh=1.7,wh=2.5,rh=2.3,post=[96,70,48];for(const u of[-hw+0.4,0,hw-0.4])for(const v of[-hd+0.4,hd-0.4]){const q=0.16;geo.box([P(u-q,v-q,-1.5),P(u+q,v-q,-1.5),P(u+q,v+q,-1.5),P(u-q,v+q,-1.5),P(u-q,v-q,sh),P(u+q,v-q,sh),P(u+q,v+q,sh),P(u-q,v+q,sh)],post)}
@@ -858,16 +1042,16 @@ function glHouse(geo,h,ad){if(WD.cyber){glCyberTower(geo,h,ad);return}const c=Ma
  if(ty===3){const wh=Math.min(8,3.5+h.w*h.d/900),col=[196,198,196];prism(-1.5,wh,1.6,col,[104,112,120],alongU);return}   // large hall / warehouse: pale walls, low grey roof
  if(ty===4){prism(-1.0,2.5,0.9,[188,168,134],[110,96,84],alongU);return}   // shed
  // rule-based villages and untyped buildings keep the earlier look
- const wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);prism(-1.5,wh,rh,wall,roof,true);{const fl2=Math.max(1,Math.round(wh/3.0)),n=Math.max(1,Math.floor(h.w/3.4)),dd=-hd-0.05;for(let r=0;r<fl2;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=0.9+r*3.0;if(r===0&&Math.abs(u+hw*0.25)<1.4&&h.kind===0)continue;const w=P(u,dd,z0),c=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.5,dd,z0),P(u+0.5,dd,z0),P(u+0.5,dd,z0+1.1),P(u-0.5,dd,z0+1.1),c);geo.quad(P(u-0.78,dd,z0-0.05),P(u-0.5,dd,z0-0.05),P(u-0.5,dd,z0+1.15),P(u-0.78,dd,z0+1.15),gsc(c,0.7));geo.quad(P(u+0.5,dd,z0-0.05),P(u+0.78,dd,z0-0.05),P(u+0.78,dd,z0+1.15),P(u+0.5,dd,z0+1.15),gsc(c,0.7))}}if(h.kind===0)door(-hw*0.25,hw*0.05,2.1,[70,48,34])}
+ const wh=(h.lv>1?h.lv*3.0:(h.kind===1?5.5:(h.kind===2?2.6:3.6))),rh=h.kind===1?3.4:(h.kind===2?1.4:2.4);prism(-1.5,wh,rh,wall,roof,true);{const fl2=Math.max(1,Math.round(wh/3.0)),n=Math.max(1,Math.floor(h.w/3.4)),dd=-hd-0.05;for(let r=0;r<fl2;r++)for(let k=0;k<n;k++){const u=-hw+(k+0.5)*h.w/n,z0=0.9+r*3.0;if(r===0&&Math.abs(u+hw*0.25)<1.4&&h.kind===0)continue;const w=P(u,dd,z0),c=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.5,dd,z0),P(u+0.5,dd,z0),P(u+0.5,dd,z0+1.1),P(u-0.5,dd,z0+1.1),c);glWinLit(P,u-0.5,u+0.5,dd,z0,z0+1.1,-1);geo.quad(P(u-0.78,dd,z0-0.05),P(u-0.5,dd,z0-0.05),P(u-0.5,dd,z0+1.15),P(u-0.78,dd,z0+1.15),gsc(c,0.7));geo.quad(P(u+0.5,dd,z0-0.05),P(u+0.78,dd,z0-0.05),P(u+0.78,dd,z0+1.15),P(u+0.5,dd,z0+1.15),gsc(c,0.7))}}if(h.kind===0)door(-hw*0.25,hw*0.05,2.1,[70,48,34])}
 // ---- Hand placed buildings of the SITES (stadium stands + hall, government towers, solar-roof halls, school blocks, gymnasium); read from the reference screenshots ----
 function glSiteBuilding(geo,b){const c=Math.cos(b.rot),s=Math.sin(b.rot),hw=b.w/2,hd=b.d/2,k=b.kind;
  let z=1e9;for(const q of[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd],[0,0]])z=Math.min(z,glMeshH(b.x+q[0]*c-q[1]*s,b.y+q[0]*s+q[1]*c));
  const P=(u,v,w)=>[b.x+u*c-v*s,b.y+u*s+v*c,z+w];
  const box=(u0,u1,v0,v1,w0,w1,col,roof)=>{const A=P(u0,v0,w0),B=P(u1,v0,w0),C=P(u1,v1,w0),D=P(u0,v1,w0),A2=P(u0,v0,w1),B2=P(u1,v0,w1),C2=P(u1,v1,w1),D2=P(u0,v1,w1);
   geo.quad(A,B,B2,A2,col);geo.quad(B,C,C2,B2,gsc(col,0.82));geo.quad(C,D,D2,C2,gsc(col,0.95));geo.quad(D,A,A2,D2,gsc(col,0.88));geo.quad(A2,B2,C2,D2,roof||gsc(col,1.08))};
- const windows=(rows,col,u0,u1,v,hh)=>{const n=Math.max(2,Math.floor((u1-u0)/3.2));for(let r=0;r<rows;r++)for(let i=0;i<n;i++){const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*hh;{const w=P(u,v,w0),cc=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+hh*0.5),P(u-0.7,v,w0+hh*0.5),cc)}}};
+ const windows=(rows,col,u0,u1,v,hh)=>{const n=Math.max(2,Math.floor((u1-u0)/3.2));for(let r=0;r<rows;r++)for(let i=0;i<n;i++){const u=u0+(i+0.5)*(u1-u0)/n,w0=1.2+r*hh;{const w=P(u,v,w0),cc=gwin(w[0],w[1],w[2]);geo.quad(P(u-0.7,v,w0),P(u+0.7,v,w0),P(u+0.7,v,w0+hh*0.5),P(u-0.7,v,w0+hh*0.5),cc);glWinLit(P,u-0.7,u+0.7,v,w0,w0+hh*0.5,v<0?-1:1)}}};
  if(k==='tower'){const fl=Math.max(3,b.lv),H=fl*3.4,glass=[86,112,138],wall=[198,200,204];   // a government block: pale concrete frame with bands of glass
-  box(-hw,hw,-hd,hd,-1.5,H,wall,[120,124,130]);windows(fl-1,glass,-hw+1,hw-1,-hd-0.05,3.4);windows(fl-1,glass,-hw+1,hw-1,hd+0.05,3.4);
+  box(-hw,hw,-hd,hd,-1.5,H,wall,[120,124,130]);EVT_NOLIT=!!evtHeartSite(b);windows(fl-1,glass,-hw+1,hw-1,-hd-0.05,3.4);windows(fl-1,glass,-hw+1,hw-1,hd+0.05,3.4);EVT_NOLIT=false;
   if(fl>=9)box(-hw*0.5,hw*0.5,-hd*0.5,hd*0.5,H,H+4,[150,154,160]);return}
  if(k==='hall'){   // low long hall; if it is 'solar' (wide and long) the roof is dark blue panels
   const solar=b.w>=60;box(-hw,hw,-hd,hd,-1.5,6.5,[196,198,196],solar?[40,64,104]:[110,118,126]);
@@ -957,13 +1141,15 @@ function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  for(let bx=Math.floor(-nh/BS);bx<=Math.floor(nh/BS);bx++)for(let by=Math.floor(-nh/BS);by<=Math.floor(nh/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glTree(geo,o);for(const o of blk.flowers)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glFlower(geo,o);for(const o of blk.reeds)if(Math.abs(o.x)<nh&&Math.abs(o.y)<nh)glReed(geo,o)}
  const adG=new Geo(20000);if(GLV.ads){glFree(GLV.ads);GLV.ads=null}
+ const wlg=new Geo(8000);WLG=wlg;
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h,adG)}
   for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
- glHedges(geo);glBridges(geo,null);
- const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
+ WLG=null;glHedges(geo);glBridges(geo,null);
+ const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);glEvents(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
  if(WD.real)for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh&&(WD.cyber||WD.hash2(i,3,17)<0.7))glHouseLights(lg,h)}
  else for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++){const h=WD.house(vi,k);if(h.w)glHouseLights(lg,h)}}
+ if(GLV.wins){glFree(GLV.wins);GLV.wins=null}GLV.wins=wlg.n?glUpload(wlg,false):null;
  GLV.objs=glUpload(geo,false);GLV.lamps=glUpload(lg,false);GLV.pools=glUpload(pg,false);GLV.ads=WD.cyber?glUpload(adG,false):null}
 // ---- vehicles (dynamic): rigid boxes that follow the mesh ----
 const GVC=[[190,70,60],[70,110,150],[70,140,70],[150,110,60],[210,200,60]];
@@ -987,8 +1173,9 @@ function glBuildAtlas(){if(glBig()){GLV.atlas=null;return}const gl=GLV.gl,P=glPa
  if(GLV.anisoExt)gl.texParameterf(gl.TEXTURE_2D,GLV.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,GLV.aniso);GLV.tex=t;GLV.atlas={x0:Math.floor(-nh/9)*9,y0:Math.floor(-nh/9)*9,N}}
 function glBuildWorld(){if(!GLV)return;if(GLV.sh)GLV.sh.dirty=true;glClearTiles();for(const m of['near','far','objs','lin','lamps','ads','pools','sea'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
  glBuildTerrain();GLV.sea=glSeaMesh();if(glBig()){glBuildFar();return}glBuildAtlas();const lg=new Geo(60000);glLinear(lg);GLV.lin=glUpload(lg,false);glBuildObjects()}
-function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;glShadowUpdate(d,now);gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
- const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.uniform3fv(sky.U.uSkyTop,DAYC.top);gl.uniform3fv(sky.U.uSkyMid,DAYC.mid);gl.uniform3fv(sky.U.uSkyLow,DAYC.low);gl.uniform1f(sky.U.uNight,DAYC.night);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
+let EVT_SIG=null;
+function glRender(d,now,W0,H0){dayUpdate(now);{const sg=evtSig();if(EVT_SIG!==null&&sg!==EVT_SIG){EVT_SIG=sg;glBuildWorld()}else EVT_SIG=sg}evtGreeting(d);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;glShadowUpdate(d,now);gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
+ const sky=GLV.sky;gl.depthMask(false);gl.useProgram(sky.p);const hz=H*CYF-H*0.9*Math.tan(TILT);gl.bindVertexArray(GLV.emptyVao);gl.uniform1i(sky.U.uRetro,RETRO?1:0);gl.uniform2f(sky.U.uHz,H,Math.max(1,hz));gl.uniform3fv(sky.U.uSkyTop,DAYC.top);gl.uniform3fv(sky.U.uSkyMid,DAYC.mid);gl.uniform3fv(sky.U.uSkyLow,DAYC.low);gl.uniform1f(sky.U.uNight,DAYC.night);gl.uniform3f(sky.U.uView,-cam.yaw,0.9*H,W/2);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
  gl.useProgram(GLV.main.p);const cs=Math.cos(-cam.yaw),sn=Math.sin(-cam.yaw),CT=Math.cos(TILT),ST=Math.sin(TILT),f=0.9;   // same camera as the 2D renderer
  gl.uniform3f(U.uCam,cam.x,cam.y,cam.z);{const S=GLV.sh;gl.uniformMatrix4fv(U.uLP,false,S?S.M:new Float32Array(16));gl.uniform3fv(U.uSun,DAYC.sun);gl.uniform1f(U.uShAmt,DAYC.shAmt);gl.uniform1f(U.uShTs,2*SH_R/SH_N);gl.uniform1f(U.uShOn,S&&S.ok&&S.ready&&!(SH_PAUSE&&FPS_EMA<22)?1:0);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,S?S.tex:null);gl.uniform1i(U.uSh,1);gl.activeTexture(gl.TEXTURE0)}gl.uniform4f(U.uRot,cs,sn,CT,ST);
  // screen y = H*CYF - q1/q2*f*H  ->  clip y = (-2*f*q1 ... ) expressed with uProj: x: 2*f*H/W ; clip.y = -2*f*q1/ (1) + (1-2*CYF)*q2
@@ -998,12 +1185,13 @@ function glRender(d,now,W0,H0){dayUpdate(now);if(!GLV||!(GLV.near||TILE_FAR))ret
  let VIS=null;if(glBig()){const hd=cam.yaw+Math.PI/2,fx=Math.cos(hd),fy=Math.sin(hd),cosL=Math.cos(1.05);   // half view angle used for the cull: 60 deg (the real one is ~50 deg wide)
   VIS=[];for(const T of TILES.values()){let ok=false;const cx0=T.i*TILE,cy0=T.j*TILE;for(const [ax,ay] of[[0,0],[TILE,0],[0,TILE],[TILE,TILE],[TILE/2,TILE/2]]){const dx=cx0+ax-cam.x,dy=cy0+ay-cam.y,l=Math.hypot(dx,dy);if(l<180||(dx*fx+dy*fy)/l>cosL){ok=true;break}}if(ok){T.dd=Math.hypot(cx0+TILE/2-cam.x,cy0+TILE/2-cam.y);VIS.push(T)}}VIS.sort((a,b)=>a.dd-b.dd)}   // nearest first: the depth test then rejects the pixels of far tiles that a near tile already covers
  if(glBig()){gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(TILE_FAR);gl.polygonOffset(1,1);for(const T of VIS)glDraw(T.ground);
-  gl.polygonOffset(-1,-1);for(const T of VIS)glDraw(T.lin);gl.disable(gl.POLYGON_OFFSET_FILL);gl.uniform1i(U.uMode,2);for(const T of VIS)glDraw(T.objs);gl.uniform1i(U.uMode,2);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);for(const T of VIS){if(T.lamps)glDraw(T.lamps)}gl.uniform1i(U.uMode,4);for(const T of VIS)if(T.ads)glDraw(T.ads);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);for(const T of VIS)if(T.pools)glDraw(T.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(true){gl.uniform1i(U.uMode,2);for(const T of VIS)if(T.ads)glDraw(T.ads)}}
+  gl.polygonOffset(-1,-1);for(const T of VIS)glDraw(T.lin);gl.disable(gl.POLYGON_OFFSET_FILL);gl.uniform1i(U.uMode,2);for(const T of VIS)glDraw(T.objs);gl.uniform1i(U.uMode,2);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);for(const T of VIS){if(T.lamps)glDraw(T.lamps);if(T.wins)glDraw(T.wins)}gl.uniform1i(U.uMode,4);for(const T of VIS)if(T.ads)glDraw(T.ads);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);for(const T of VIS)if(T.pools)glDraw(T.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(true){gl.uniform1i(U.uMode,2);for(const T of VIS)if(T.ads)glDraw(T.ads)}}
  else{gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(GLV.far);
  gl.uniform1i(U.uMode,0);gl.polygonOffset(1,1);glDraw(GLV.near);
  gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
- gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
+ gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.wins)glDraw(GLV.wins);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
  if(GLV.sea){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.uniform1i(U.uMode,6);glDraw(GLV.sea);gl.depthMask(true);gl.disable(gl.BLEND)}
+ if(DAYC.night>0.02&&typeof glEvDynamic==='function'){const g3=GLV.evGeo||(GLV.evGeo=new Geo(4000));g3.n=0;glEvDynamic(g3,now);if(g3.n){GLV.evMesh=glUpload(g3,true,GLV.evMesh);gl.uniform1i(U.uMode,3);glDraw(GLV.evMesh)}}   // the heart of lit windows (night)
  const g2=GLV.vehGeo;g2.n=0;const ts=playT/1000;for(let i=0;i<WD.VEHICLES;i++)glVehicle(g2,WD.vehicleAt(i,ts));if(PX&&typeof glSaucer==='function')for(let i=0;i<3;i++)if(PX.T[i])glSaucer(g2,PX.T[i],i,now);GLV.vehMesh=glUpload(g2,true,GLV.vehMesh);glDraw(GLV.vehMesh);
  return true}
 
@@ -1030,14 +1218,14 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  for(let bx=Math.floor(x0/BS);bx<Math.ceil((x0+TILE)/BS);bx++)for(let by=Math.floor(y0/BS);by<Math.ceil((y0+TILE)/BS);by++){const blk=objBlock(bx,by,BS);
   for(const o of blk.trees)if(inT(o.x,o.y))glTree(ob,o);for(const o of blk.flowers)if(inT(o.x,o.y))glFlower(ob,o);for(const o of blk.reeds)if(inT(o.x,o.y))glReed(ob,o)}
  {let nb=0,tall=0;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)){nb++;if((b.top||0)>140)tall++}}GLOW_BUDGET.lite=!!WD.cyber&&(nb>26||tall>14)}   // a busy tile (many / very tall towers): lighter towers
- for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k),adG)}
- GLOW_BUDGET.lite=false;
+ const wlg=new Geo(6000);WLG=wlg;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k),adG)}
+ WLG=null;GLOW_BUDGET.lite=false;
  for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
  glBridges(ob,inT);
- const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
+ const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glEvents(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
  if(GLV.sh)GLV.sh.dirty=true;for(let k=0;k<lg.n;k++){adG.v(lg.f[k*4],lg.f[k*4+1],lg.f[k*4+2],[lg.u[k*16+12],lg.u[k*16+13],lg.u[k*16+14]])}   // the lamp heads, signs and neon join the billboard mesh: one emissive mesh per tile instead of two
- T.lamps=null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
-function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
+ T.lamps=null;T.wins=wlg.n?glUpload(wlg,false):null;T.pools=pg.n?glUpload(pg,false):null;T.ads=adG.n?glUpload(adG,false):null;T.objs=glUpload(ob,false);TILES.set(tileKey(i,j),T);return T}
+function glFreeTile(T){glFree(T.ground);glFree(T.lin);glFree(T.objs);if(T.lamps)glFree(T.lamps);if(T.wins)glFree(T.wins);if(T.ads)glFree(T.ads);if(T.pools)glFree(T.pools)}
 // one tile per frame at most, nearest first, so the frame never stalls for long
 function glTileUpdate(d){const ci=Math.floor(d[0]/TILE),cj=Math.floor(d[1]/TILE),R=3,wanted=[];
  for(let i=ci-R;i<=ci+R;i++)for(let j=cj-R;j<=cj+R;j++){const dx=(i+0.5)*TILE-d[0],dy=(j+0.5)*TILE-d[1],dd=Math.hypot(dx,dy);if(dd>(WD.cyber?800:1300))continue;if(Math.abs((i+0.5)*TILE)>WD.half+TILE||Math.abs((j+0.5)*TILE)>WD.half+TILE)continue;wanted.push([dd,i,j])}
@@ -1256,6 +1444,7 @@ let lastT=0,playT=0;function frame(now){{const dn=$('dn');if(dn){const t=DAY_LAB
     g.strokeStyle=`rgba(${col},0.2)`;g.lineWidth=5*RS;g.stroke();g.strokeStyle=`rgba(${col},${0.7+0.3*pulse})`;g.lineWidth=1.5*RS;g.stroke()}
    for(let b=0;b<2;b++){const a=spin+i*1.1+b*Math.PI/2,t1=add(add(m,bx,Math.cos(a)*PR2*0.96),by,Math.sin(a)*PR2*0.96),t2=add(add(m,bx,-Math.cos(a)*PR2*0.96),by,-Math.sin(a)*PR2*0.96);line3(t2,t1,cam,W,H,`rgba(${col},${0.9-0.55*S.e})`,(1.3+0.6*(1-S.e))*RS)}
    const hub=project(m,cam,W,H);if(hub){g.fillStyle=front?'#bff9ff':'#ffc2f3';g.beginPath();g.arc(hub[0],hub[1],Math.max(1.6,0.011*H*0.9/hub[2]*3),0,7);g.fill()}}
+  if(typeof evtFireworks==='function'){evtFireworks(now,W,H);evtBangScan(now)}
   if(PX&&!waiting){const items=[];for(let i=0;i<3;i++){const t=PX.T[i];if(t&&t[0]!==3){const c=project([t[2],t[3],t[4]],cam,W,H);if(c)items.push([c[2],()=>pxDrawTarget(t,i,now,W,H)])}}items.sort((a,b)=>b[0]-a[0]);for(const it of items)it[1]();pxDrawPuffs(now,W,H);pxDrawRounds(W,H);pxDrawHud(now,W,H,d,ang);pxReportCam()}
   if(S.c){const q=project(C,cam,W,H);if(q){g.fillStyle='rgba(255,80,80,0.8)';g.beginPath();g.arc(q[0],q[1],Math.max(6,0.16*H*0.9/q[2]),0,7);g.fill()}}   // crash flash
   $('hud').textContent=`độ cao ${(S.p[2]-terrainH(S.p[0],S.p[1])).toFixed(1)} m (so với đất) · tốc độ ${Math.hypot(S.v[0],S.v[1],S.v[2]).toFixed(1)} m/s · ga ${(S.t*100).toFixed(0)}%\nroll ${S.b[0].toFixed(0)}° pitch ${S.b[1].toFixed(0)}° yaw ${S.b[2].toFixed(0)}°\nIMU ${S.r} Hz · WS ${hz.toFixed(0)} Hz ${S.cal?'':'· giữ yên để hiệu chỉnh'}\nĐồ họa: ${GLV?'WebGL · '+GLWHY:'canvas 2D (dự phòng) · '+GLWHY}`;
