@@ -241,7 +241,7 @@ function makeRealWorld(P){
  const SG=(P.siteground||[]).map(g=>{const pts=g.p||g.outer;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}return{...g,x0,x1,y0,y1}});
  const siteAt=(x,y)=>{let r=null;for(const g of SG){if(x<g.x0||x>g.x1||y<g.y0||y>g.y1)continue;if(g.k==='track'){if(pip(x,y,g.outer)&&!pip(x,y,g.inner))r='track'}else if(pip(x,y,g.p))r=g.k}return r};
  const houseNear=(x,y,r)=>{const gx=Math.floor((x+half)/300),gy=Math.floor((y+half)/300);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=bg.get((gx+i)+':'+(gy+j));if(a)for(const k of a){const b=B[k];if(Math.abs(b.x-x)<b.w/2+b.d/2+r&&Math.abs(b.y-y)<b.w/2+b.d/2+r)return true}}return false};
- return{real:true,rev:P.rev,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],events:P.events||[],start:P.start||[0,0],name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
+ return{real:true,rev:P.rev,props:P.props||[],sea:SEA,base:P.base||0,overSea:(x,y)=>SEA!==null&&gridAt(x,y)<=SEA+0.05,cyber:P.theme==='cyber',houseNear,siteAt,sites:P.sites||[],events:P.events||[],start:P.start||[0,0],lvplants:P.lvplants||[],inLamVien:(x,y)=>{const O=P.lamvien&&P.lamvien.outline;if(!O)return false;let c=false;for(let i=0,j=O.length-1;i<O.length;j=i++){const a=O[i],q=O[j];if((a[1]>y)!==(q[1]>y)&&x<(q[0]-a[0])*(y-a[1])/(q[1]-a[1])+a[0])c=!c}return c},name:P.name,credit:P.credit,half,terrainHeight,zoneAt,roadDist,roadMask,villageMask,slopeAt,waterDistance,hash2,fbm,vehicleAt,
   roads,rivers,lakes,buildings:B,houseAt,bld:bg,treerows:P.treerows||[],
   flowerHill:()=>0,valleyDist:(x,y)=>0,onHedge:()=>false,fieldCropAt:(x,y)=>Math.floor(hash2(Math.floor(x/60),Math.floor(y/60),83)*4),
   village:i=>({x:0,y:0,houses:0}),house:()=>({}),VILLAGES:0,pond:()=>({x:0,y:0,r:1}),PONDS:0,VEHICLES:Math.min(10,Math.max(0,RL.length*1)),PAD_R:22,ROAD_HALF,RIVER_HALF:4,PARCEL_X:60,PARCEL_Y:60,ROAD_LIMIT:1e9,
@@ -372,7 +372,8 @@ const OC=new Map();   // static scenery per cell: what stands in it is a pure fu
 function cellKey(a,ix,iy){return a+':'+ix+':'+iy}
 function memo(key,fn){let v=OC.get(key);if(v===undefined){v=fn();if(OC.size>200000)OC.clear();OC.set(key,v)}return v}
 function treeCell(ix,iy,CELL,TREE){return memo(cellKey('t',ix,iy),()=>{const x=ix*CELL+WD.hash2(ix,iy,1)*CELL,y=iy*CELL+WD.hash2(ix,iy,2)*CELL;
-  const z=WD.zoneAt(x,y),dn=TREE[z];if(!dn){ if(z===3&&WD.hash2(ix,iy,41)<0.3){const zz=terrainH(x,y);return{t:0,x,y,z:zz,s:6+3*WD.hash2(ix,iy,4),v:WD.hash2(ix,iy,6),conifer:false,willow:true}}return null}
+  const z=WD.zoneAt(x,y),dn=TREE[z];if(WD.lvplants&&WD.lvplants.length&&WD.inLamVien&&WD.inLamVien(x,y))return null;   // the Lam vien has its own planting (lvplants)
+  if(!dn){ if(z===3&&WD.hash2(ix,iy,41)<0.3){const zz=terrainH(x,y);return{t:0,x,y,z:zz,s:6+3*WD.hash2(ix,iy,4),v:WD.hash2(ix,iy,6),conifer:false,willow:true}}return null}
   let px=x,py=y;if(z===12){const SP=6;px=Math.round(x/SP)*SP+(WD.hash2(ix,iy,7)-0.5)*1.2;py=Math.round(y/SP)*SP+(WD.hash2(ix,iy,8)-0.5)*1.2;   // young park trees stand on a regular 6 m grid
    if(Math.hypot(px-x,py-y)>CELL*0.7)return null}
   const r=WD.hash2(ix,iy,3);if(r>dn[0]+dn[1])return null;if(WD.roadDist(px,py)<WD.ROAD_HALF+(WD.real?1.5:3)||WD.waterDistance(px,py)<3||Math.hypot(px,py)<WD.PAD_R+6)return null;
@@ -814,6 +815,38 @@ function evtLakes(g,ev,t,pg){for(const L of ev.lakes||[]){const lk=WD.lakes[L.la
     // the halo round the lantern in the air (the look of the approved picture): two flat discs of 8 sides facing the camera, the inner bright, the outer twice as wide and half as bright. Hard polygon edges on purpose.
     const ca=Math.atan2(cam.y-Y,cam.x-X),R=3.2,hz=Z+1.6,ux=-Math.sin(ca),uy=Math.cos(ca),hf=0.28*k;for(let r2=0;r2<2;r2++){const rr=R*(1+r2*0.9),ff=hf*(r2?0.45:1),cc2=[255*ff,170*ff,60*ff];for(let a=0;a<8;a++){const a0=a/8*6.2832,a1=(a+1)/8*6.2832,P=(ang)=>[X+ux*Math.cos(ang)*rr,Y+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pg.tri([X,Y,hz],P(a0),P(a1),cc2)}}}}})}}
 
+// ---- Lam vien planting: the map carries P.lvplants = [[x,y,kind,size,tint],...] (kind 0 round tree, 1 conifer, 2 flower). Drawn with the world's own meshes, one plant = a few triangles.
+// A flower is two crossed upright planes (an X): a thin stem and a coloured head on each plane. tint's integer part picks the colour (0 purple, 1 pink, 2 yellow, 3 white, 4 orange).
+const LV_PET=[[150,92,230],[255,120,170],[255,214,60],[250,250,246],[255,140,50]],LV_PET2=[[110,62,190],[236,80,130],[240,170,30],[222,222,226],[230,100,30]];
+const LV_CROWN=[[70,128,56],[84,142,60],[62,118,60],[96,150,66]],LV_PURPLE=[[150,112,200],[170,130,214],[136,98,188]];
+// kind 0: a round-crowned tree in a green that varies from tree to tree. kind 4: the same shape with a lilac crown (a flowering tree like the ones in the plan). Never a conifer.
+function glLvTree(g,o){const x=o[0],y=o[1],z=glMeshH(x,y),s=o[3],v=o[4],purple=o[2]===4,cr=purple?LV_PURPLE[Math.floor(v*3)%3]:LV_CROWN[Math.floor(v*4)%4],tr=[92,64,42],w=0.2+0.012*s,r=s*0.36,zc=z+s*0.6;
+ g.quad([x-w,y,z-0.2],[x+w,y,z-0.2],[x+w,y,z+s*0.34],[x-w,y,z+s*0.34],tr);g.quad([x,y-w,z-0.2],[x,y+w,z-0.2],[x,y+w,z+s*0.34],[x,y-w,z+s*0.34],tr);
+ const t=[x,y,zc+r*0.95],b=[x,y,zc-r*0.7],m=[[x+r,y,zc],[x,y+r,zc],[x-r,y,zc],[x,y-r,zc]];for(let k=0;k<4;k++){g.tri(t,m[k],m[(k+1)%4],gsc(cr,k%2?1.08:0.94));g.tri(b,m[(k+1)%4],m[k],gsc(cr,k%2?0.78:0.68))}}
+// kind 1: a slim conifer of 3 stacked cones, in a deep green; the round trees and these alternate in the stands, which gives the park its look.
+const LV_PINE=[[34,92,54],[40,100,58],[30,84,50]];
+function glLvPine(g,o){const x=o[0],y=o[1],z=glMeshH(x,y),s=o[3],cr=LV_PINE[Math.floor(o[4]*3)%3],tr=[92,64,42],w=0.18+0.01*s;
+ g.quad([x-w,y,z-0.2],[x+w,y,z-0.2],[x+w,y,z+s*0.22],[x-w,y,z+s*0.22],tr);g.quad([x,y-w,z-0.2],[x,y+w,z-0.2],[x,y+w,z+s*0.22],[x,y-w,z+s*0.22],tr);
+ for(let k=0;k<3;k++){const zb=z+s*(0.18+k*0.24),r=s*(0.28-k*0.07),zt=zb+s*0.4,a=[x+r,y,zb],b=[x,y+r,zb],c=[x-r,y,zb],d=[x,y-r,zb],t=[x,y,zt],col=gsc(cr,0.85+k*0.1);g.tri(a,b,t,col);g.tri(b,c,t,gsc(col,0.82));g.tri(c,d,t,col);g.tri(d,a,t,gsc(col,0.82))}}
+function glLvPlant(g,o){const kind=o[2];if(kind===1){glLvPine(g,o);return}if(kind===0||kind===4){glLvTree(g,o);return}
+ // A flower = TWO upright planes crossed in an X (8 triangles; the old 3D flower had 17). Each plane: a thin green stem quad and, on top of it, a wider flower-head quad in the petal colour. Both are double-sided (culling is off).
+ const x=o[0],y=o[1],z=glMeshH(x,y),s=o[3],ci=Math.floor(o[4])%5,fr=o[4]-Math.floor(o[4]),H=0.5*s+0.3,hw=0.17*s+0.08,hh=0.22*s+0.1,st=0.025,sc=[64,124,54],pc=LV_PET[ci],pd=LV_PET2[ci],a=fr*3.1416;
+ for(let k=0;k<2;k++){const ang=a+k*1.5708,cx=Math.cos(ang),cy=Math.sin(ang),c=k?pd:pc;
+  g.quad([x-cx*st,y-cy*st,z],[x+cx*st,y+cy*st,z],[x+cx*st,y+cy*st,z+H],[x-cx*st,y-cy*st,z+H],sc);   // stem
+  g.quad([x-cx*hw*0.6,y-cy*hw*0.6,z+H-hh*0.2],[x+cx*hw*0.6,y+cy*hw*0.6,z+H-hh*0.2],[x+cx*hw,y+cy*hw,z+H+hh],[x-cx*hw,y-cy*hw,z+H+hh],c)}}   // the head: a trapezoid, narrow at the stem and wide at the top
+// The planting is split in two meshes: the TREES (a few hundred triangles each in total) go with the world, the FLOWERS (the bulk) are only built for the part of the park near the drone and rebuilt when the drone moves
+// more than 120 m from where they were built, and the farther ones are thinned out (LV_FL). Far flowers are too small to see: nothing is lost, and the park costs nothing when the drone is elsewhere on the map.
+let LV_FL=null,LV_FL_AT=[1e9,1e9];const LV_FL_R=160;
+function glLvPlants(g,inT){const L=WD.lvplants;if(!L||!L.length)return;for(const o of L){if(o[2]===2)continue;if(inT&&!inT(o[0],o[1]))continue;glLvPlant(g,o)}}   // trees only
+function glLvFlowersUpdate(d){const L=WD.lvplants;if(!L||!L.length)return;if(Math.hypot(d[0]-LV_FL_AT[0],d[1]-LV_FL_AT[1])<120&&LV_FL)return;
+ LV_FL_AT=[d[0],d[1]];const g=new Geo(4000);let n=0;for(const o of L){if(o[2]!==2)continue;const dx=o[0]-d[0],dy=o[1]-d[1],q=dx*dx+dy*dy;if(q>LV_FL_R*LV_FL_R)continue;
+  // thinning with distance: all flowers within 60 m, then a growing share of them (a hash of the flower's position decides, so the same ones stay)
+  if(q>3600){const keep=1-(Math.sqrt(q)-60)/(LV_FL_R-60)*0.85,h=Math.sin(o[0]*12.9898+o[1]*78.233)*43758.5453;if(h-Math.floor(h)>keep)continue}
+  glLvPlant(g,o);n++}
+ LV_FL=glUpload(g,false,LV_FL);LV_FL.cnt=n}
+function glLvFlowersDraw(){if(LV_FL&&LV_FL.n)glDraw(LV_FL)}
+function glLvReset(){if(LV_FL){glFree(LV_FL);LV_FL=null}LV_FL_AT=[1e9,1e9]}
+
 // Night City has 4584 vehicle lanes, most of them 3 m apart and parallel: drawn as separate strips they pile up into a 200k-triangle mess. glLaneDup(pts) is true when most of a lane lies within
 // 5 m of a lane that was already drawn in this build (a 6 m grid remembers where strips have been), so it is skipped. The first lane of a street wins.
 const LANE_SEEN=new Map();let LANE_WD=null;
@@ -1203,11 +1236,9 @@ function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0
  glBox3(glow,ax-0.1,ay-0.1,z+H-0.16,ax+0.1,ay+0.1,z+H-0.08,GLAMP);                                            // a tiny soft-yellow bulb under the housing
  // The light on the ground: soft yellow, ADDED to whatever is below (road, verge, grass), so it lights the road itself. It sits 0.5 m above the terrain: above the road ribbons (0.10 .. 0.26 m),
  // below the drone. 3 rings, bright in the middle, fading to nothing at the edge.
- const R=10,rings=[[0,0.45,[84,66,28]],[0.45,1,[30,23,10]]];
+ const R=10,rings=[[0,0.45,[64,50,22]],[0.45,1,[22,17,8]]];
  for(const [r0,r1,col] of rings){for(let i=0;i<10;i++){const a0=i/10*6.2832,a1=(i+1)/10*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
-   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}
- // HALO round the lamp head, the same look as the lantern halo: two crossed upright discs (so it reads from any side without following the camera), 8 sides, the inner one bright and the outer twice as wide and half as bright.
- const hz=z+H-0.1;for(const [ux,uy] of[[1,0],[0,1]])for(let r2=0;r2<2;r2++){const rr=1.9*(1+r2*0.9),ff=r2?0.045:0.1,cc=[255*ff,176*ff,64*ff];for(let i=0;i<8;i++){const a0=i/8*6.2832,a1=(i+1)/8*6.2832,P=(ang)=>[ax+ux*Math.cos(ang)*rr,ay+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pool.tri([ax,ay,hz],P(a0),P(a1),cc)}}}
+   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}}
 const GLAMPS=new Map();let GLAMPS_WD=null;
 function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<(WD.cyber?34:20))return false}
  const k=cx*100003+cy;let a=GLAMPS.get(k);if(!a){a=[];GLAMPS.set(k,a)}a.push([x,y]);return true}
@@ -1231,7 +1262,7 @@ function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  const adG=new Geo(20000);if(GLV.ads){glFree(GLV.ads);GLV.ads=null}
  const wlg=new Geo(8000);WLG=wlg;
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h,adG)}
-  for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
+  for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b);glLvPlants(geo,null)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
  WLG=null;glHedges(geo);glBridges(geo,null);
  const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);glEvents(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
@@ -1259,7 +1290,7 @@ function glBuildAtlas(){if(glBig()){GLV.atlas=null;return}const gl=GLV.gl,P=glPa
  if(GLV.tex)gl.deleteTexture(GLV.tex);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,N,N,0,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(gl.TEXTURE_2D);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
  if(GLV.anisoExt)gl.texParameterf(gl.TEXTURE_2D,GLV.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,GLV.aniso);GLV.tex=t;GLV.atlas={x0:Math.floor(-nh/9)*9,y0:Math.floor(-nh/9)*9,N}}
-function glBuildWorld(){if(!GLV)return;if(GLV.sh)GLV.sh.dirty=true;glClearTiles();for(const m of['near','far','objs','lin','lamps','ads','pools','sea'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
+function glBuildWorld(){if(!GLV)return;glLvReset();if(GLV.sh)GLV.sh.dirty=true;glClearTiles();for(const m of['near','far','objs','lin','lamps','ads','pools','sea'])if(GLV[m]){glFree(GLV[m]);GLV[m]=null}
  glBuildTerrain();GLV.sea=glSeaMesh();if(glBig()){glBuildFar();return}glBuildAtlas();const lg=new Geo(60000);glLinear(lg);GLV.lin=glUpload(lg,false);glBuildObjects()}
 let EVT_SIG=null;
 function glRender(d,now,W0,H0){dayUpdate(now);{const sg=evtSig();if(EVT_SIG!==null&&sg!==EVT_SIG){EVT_SIG=sg;glBuildWorld()}else EVT_SIG=sg}evtGreeting(d);if(!GLV||!(GLV.near||TILE_FAR))return false;if(glBig())glTileUpdate(d);const gl=GLV.gl,U=GLV.main.U,W=gl.canvas.width,H=gl.canvas.height;glShadowUpdate(d,now);gl.viewport(0,0,W,H);gl.clearColor(DAYC.low[0],DAYC.low[1],DAYC.low[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.disable(gl.CULL_FACE);
@@ -1277,7 +1308,7 @@ function glRender(d,now,W0,H0){dayUpdate(now);{const sg=evtSig();if(EVT_SIG!==nu
  else{gl.uniform1i(U.uMode,1);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(2,2);glDraw(GLV.far);
  gl.uniform1i(U.uMode,0);gl.polygonOffset(1,1);glDraw(GLV.near);
  gl.uniform1i(U.uMode,1);gl.polygonOffset(-1,-1);glDraw(GLV.lin);gl.disable(gl.POLYGON_OFFSET_FILL);
- gl.uniform1i(U.uMode,2);glDraw(GLV.objs);if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.wins)glDraw(GLV.wins);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
+ gl.uniform1i(U.uMode,2);glDraw(GLV.objs);glLvFlowersUpdate(d);glLvFlowersDraw();if(DAYC.night>0.02){gl.uniform1i(U.uMode,3);if(GLV.lamps)glDraw(GLV.lamps);if(GLV.wins)glDraw(GLV.wins);if(GLV.ads){gl.uniform1i(U.uMode,4);glDraw(GLV.ads)}gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);if(GLV.pools)glDraw(GLV.pools);gl.depthMask(true);gl.disable(gl.BLEND);}else if(GLV.ads){gl.uniform1i(U.uMode,2);glDraw(GLV.ads)}}
  if(GLV.sea){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.uniform1i(U.uMode,6);glDraw(GLV.sea);gl.depthMask(true);gl.disable(gl.BLEND)}
  if(DAYC.night>0.02&&typeof glEvDynamic==='function'){const g3=GLV.evGeo||(GLV.evGeo=new Geo(4000)),g4=GLV.evGlow||(GLV.evGlow=new Geo(4000));g3.n=0;g4.n=0;glEvDynamic(g3,now,g4);if(g3.n){GLV.evMesh=glUpload(g3,true,GLV.evMesh);gl.uniform1i(U.uMode,3);glDraw(GLV.evMesh)}
   if(g4.n){GLV.evGlowMesh=glUpload(g4,true,GLV.evGlowMesh);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);gl.uniform1i(U.uMode,5);glDraw(GLV.evGlowMesh);gl.depthMask(true);gl.disable(gl.BLEND)}}   // the heart of lit windows (night)
@@ -1314,7 +1345,7 @@ function glBuildTile(i,j){const x0=i*TILE,y0=j*TILE,c=9,n=Math.round(TILE/c),geo
  {let nb=0,tall=0;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)){nb++;if((b.top||0)>140)tall++}}GLOW_BUDGET.lite=!!WD.cyber&&(nb>26||tall>14)}   // a busy tile (many / very tall towers): lighter towers
  const wlg=new Geo(6000);WLG=wlg;for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y))glHouse(ob,WD.houseAt(k),adG)}
  WLG=null;GLOW_BUDGET.lite=false;
- for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);
+ for(const b of WD.sites||[])if(inT(b.x,b.y))glSiteBuilding(ob,b);glLvPlants(ob,inT);
  glBridges(ob,inT);
  const lg=new Geo(8000),pg=new Geo(16000);glProps(ob,lg,inT);glEvents(ob,lg,inT);glRoadLamps(ob,lg,pg,inT);if(WD.cyber||WD.hash2(i,j,19)<2)for(let k=0;k<WD.buildings.length;k++){const b=WD.buildings[k];if(inT(b.x,b.y)&&(WD.cyber||WD.hash2(k,3,17)<0.7)){const h=WD.houseAt(k);if(h.w>=6&&(h.lv||1)>=2)glHouseLights(lg,h)}}
  if(GLV.sh)GLV.sh.dirty=true;for(let k=0;k<lg.n;k++){adG.v(lg.f[k*4],lg.f[k*4+1],lg.f[k*4+2],[lg.u[k*16+12],lg.u[k*16+13],lg.u[k*16+14]])}   // the lamp heads, signs and neon join the billboard mesh: one emissive mesh per tile instead of two

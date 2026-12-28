@@ -318,7 +318,36 @@ void drawCoverage(int x0, int y0) {
     int cnt[3] = {0, 0, 0}; for (int i = 0; i < 27; ++i) if (cell[i]) ++cnt[i / 9]; int worst = cnt[0] <= cnt[2] ? 0 : 2; if (cnt[1] < cnt[worst]) worst = 1;
     canvas.print(worst == 0 ? "turn it SCREEN-DOWN and tilt it around" : worst == 2 ? "hold it SCREEN-UP and tilt it around" : "spin it flat, then stand it on edges"); }
 }
+// The calibration screen (menu > Calibrate compass), shared by the compass and the field-meter apps. It collects by itself and ends by itself:
+// a progress bar of the 26 directions, the map of reached cells, a time bar, and one sentence on what to do next. When it ends it shows the result for 3 s.
+static uint32_t calResultUntil = 0;
+bool calibrationScreen(uint32_t now) {
+  mag::V raw; if (magChip != MAG_NONE && magRead(raw) && magCalibrating) magCol.add(raw);
+  if (magCalibrating) { bool cell0[27]; int k0 = mag::coverage(magCol.p, magCol.n, [](mag::V v) { return magMap(v); }, cell0); magCalAutoTick(now, k0); if (!magCalibrating) calResultUntil = now + 3500; }
+  if (!magCalibrating && now >= calResultUntil) return false;   // nothing to show: the app draws its own screen
+  canvas.fillScreen(rgb(8, 18, 28));
+  canvas.setTextSize(1); canvas.setTextColor(rgb(226, 217, 139)); canvas.setCursor(8, 6); canvas.print("CALIBRATE COMPASS");
+  if (!magCalibrating) {   // the result
+    bool ok = strncmp(magCalMsg, "DONE", 4) == 0;
+    canvas.setTextSize(2); canvas.setTextColor(ok ? rgb(120, 230, 160) : rgb(255, 120, 100)); canvas.setCursor(8, 60); canvas.print(ok ? "DONE" : "NOT SAVED");
+    canvas.setTextSize(1); canvas.setTextColor(rgb(190, 215, 220)); canvas.setCursor(8, 96); canvas.print(magCalMsg);
+    canvas.setCursor(8, 120); canvas.print(ok ? "the compass is calibrated" : "the old calibration is kept: try again");
+    drawMenu(); screen.drawRGBBitmap(0, 0, canvas.getBuffer(), W, H); return true; }
+  bool cell[27]; int k = mag::coverage(magCol.p, magCol.n, [](mag::V v) { return magMap(v); }, cell);
+  float frac = fminf(1.0f, k / 14.0f), tfrac = fminf(1.0f, (now - magCalStartedAt) / 90000.0f);
+  canvas.setTextColor(rgb(190, 215, 220)); canvas.setCursor(8, 22); canvas.print("Turn the board slowly every way:"); canvas.setCursor(8, 33); canvas.print("flip it, stand it on each edge.");
+  canvas.drawRect(8, 48, 224, 12, rgb(90, 120, 125)); canvas.fillRect(10, 50, (int)(220 * frac), 8, frac >= 1 ? rgb(60, 200, 110) : rgb(226, 190, 90));
+  canvas.setTextColor(rgb(255, 255, 255)); canvas.setCursor(8, 64); canvas.printf("%d of 26 directions  (%d points)", k, magCol.n);
+  drawCoverage(10, 104);
+  canvas.setTextColor(rgb(255, 180, 80)); canvas.setCursor(8, 170);
+  { int cnt[3] = {0, 0, 0}; for (int i = 0; i < 27; ++i) if (cell[i]) ++cnt[i / 9]; int worst = cnt[0] <= cnt[2] ? 0 : 2; if (cnt[1] < cnt[worst]) worst = 1;
+    canvas.print(k >= 14 ? "enough: checking the fit..." : worst == 0 ? "next: SCREEN-DOWN, tilt it around" : worst == 2 ? "next: SCREEN-UP, tilt it around" : "next: spin it flat, then on its edges"); }
+  canvas.drawRect(8, 196, 224, 6, rgb(70, 90, 95)); canvas.fillRect(9, 197, (int)(222 * tfrac), 4, rgb(90, 130, 150));
+  canvas.setTextColor(rgb(150, 180, 185)); canvas.setCursor(8, 208); canvas.print("ends by itself; BOOT hold: menu > end");
+  drawMenu(); screen.drawRGBBitmap(0, 0, canvas.getBuffer(), W, H); return true;
+}
 void compassFrame(uint32_t now) {
+  if (calibrationScreen(now)) return;   // a calibration started from the menu takes over the screen
   static float fa[3], fc[3], shB = 0, shS = 0, shT = 0; static bool seed = false; static uint32_t fresh = 0;
   fl::V3 g, a; bool okA = imuOk && qmiRead6(g, a); mag::V raw; bool okM = magChip != MAG_NONE && magRead(raw);
   if (okM) { fresh = now; if (magStat.on) magStatFeed(raw); if (magCalibrating) magCol.add(raw); }
@@ -361,6 +390,7 @@ void compassFrame(uint32_t now) {
 
 // Field meter app (see fieldStart in GameLink.h). Reads the compass chip about 50 times a second; nothing here changes any setting.
 void fieldFrame(uint32_t now) {
+  if (calibrationScreen(now)) return;
   static float lastRaw = 0; static float hist[200]; static int hn = 0, hi = 0; static float maxMag = 0, minMag = 1e9f, lastMag = 0; static mag::V last = {0, 0, 0}; static uint32_t lastRead = 0, resetAt = 0; static int spikes = 0;
   mag::V raw; bool got = magChip != MAG_NONE && magRead(raw);
   float rawMag = 0;

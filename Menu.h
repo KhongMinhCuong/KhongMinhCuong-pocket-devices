@@ -6,13 +6,14 @@
 bool menuOpen = false; volatile bool evBootTapField = false;
 int menuSel = 0;
 uint32_t menuIdleAt = 0;
-enum MenuId : uint8_t { MI_WIFI, MI_LIGHT, MI_MODE, MI_HEART, MI_MIC, MI_VOL, MI_DRONE, MI_COMPASS, MI_FIELD, MI_UPDATE, MI_MAPS, MI_EXIT };
+enum MenuId : uint8_t { MI_WIFI, MI_LIGHT, MI_MODE, MI_HEART, MI_MIC, MI_VOL, MI_DRONE, MI_COMPASS, MI_FIELD, MI_UPDATE, MI_MAPS, MI_CAL, MI_EXIT };
 // Items that only mean something in one app (hearts, mic, fish transfer mode) are listed only while that app is on screen.
 int menuItems(uint8_t *ids) {
   int n = 0; const bool tank = appMode == MODE_AQUARIUM;
   ids[n++] = MI_WIFI; ids[n++] = MI_LIGHT;
   if (tank) { ids[n++] = MI_MODE; ids[n++] = MI_HEART; ids[n++] = MI_MIC; }
-  ids[n++] = MI_VOL; ids[n++] = MI_DRONE; ids[n++] = MI_COMPASS; ids[n++] = MI_FIELD; ids[n++] = MI_UPDATE; ids[n++] = MI_MAPS; ids[n++] = MI_EXIT;
+  ids[n++] = MI_VOL; if (appMode == MODE_COMPASS || appMode == MODE_FIELD) ids[n++] = MI_CAL;   // calibrate the compass module: only inside the compass or the field-meter app
+  ids[n++] = MI_DRONE; ids[n++] = MI_COMPASS; ids[n++] = MI_FIELD; ids[n++] = MI_UPDATE; ids[n++] = MI_MAPS; ids[n++] = MI_EXIT;
   return n;
 }
 const uint8_t BRIGHT_LEVELS[4] = {25, 50, 75, 100};
@@ -47,6 +48,7 @@ void menuSelect() {
     case MI_DRONE: menuOpen = false; if (appMode == MODE_GAME) gameStop(); else if (appMode == MODE_COMPASS) compassStop(); else if (appMode == MODE_FIELD) fieldStop(); else gameStart(); return;
     case MI_COMPASS: menuOpen = false; if (appMode == MODE_COMPASS) compassStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_FIELD) fieldStop(); compassStart(); } return;
     case MI_FIELD: menuOpen = false; if (appMode == MODE_FIELD) fieldStop(); else { if (appMode == MODE_GAME) gameStop(); if (appMode == MODE_COMPASS) compassStop(); fieldStart(); } return;
+    case MI_CAL: menuOpen = false; if (magCalibrating) magCalFinish(); else magCalBegin(true); return;   // starts the guided calibration on the screen (no computer); selecting it again while it runs ends it now
     case MI_UPDATE: menuOpen = false; otaUpdate(); return;
     case MI_MAPS: menuOpen = false; mapsUpdate(); return;
     default: menuOpen = false;
@@ -131,6 +133,7 @@ void drawMenu() {
       case MI_FIELD: snprintf(l, 24, appMode == MODE_FIELD ? "Field: stop" : "Field meter"); break;
       case MI_UPDATE: snprintf(l, 24, "Update FW"); break;
       case MI_MAPS: snprintf(l, 24, "Update maps"); break;
+      case MI_CAL: snprintf(l, 24, magCalibrating ? "Calibrate: end" : "Calibrate compass"); break;
       default: snprintf(l, 24, "Exit");
     }
     const int y = LIST_Y + r * ROW_H;

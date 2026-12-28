@@ -129,6 +129,39 @@ void magIdleTick(uint32_t now) {
   if (magChip == MAG_NONE || appMode != 0 || (!magStat.on && !magCalibrating)) return;
   mag::V raw; if (!magRead(raw)) return; if (magStat.on) magStatFeed(raw); if (magCalibrating) magCol.add(raw);
 }
+// ---- MAGCAL as two functions, so the serial command AND the menu on the board (no computer needed) run the same code. ----
+// magCalAuto: when set, the board ends the collection by itself as soon as the fit is already good (14 of 26 directions reached, 60+ kept points, a trial fit that is round and has covered all 8 octants), or after 90 s; magCalMsg is the line the screen shows.
+// (A simulation of a hand-turned module with a strong soft-iron stretch: from 14 directions the fit already points within 0.5 deg; asking for 24 directions only added time, the old way took 15-20 min.)
+volatile bool magCalAuto = false; uint32_t magCalStartedAt = 0; char magCalMsg[48] = ""; int magCalLastK = 0;
+bool magCalBegin(bool autoStop) {
+  if (magChip == MAG_NONE) { Serial.println("MAG no magnetometer: run I2CSCAN, check the wiring"); snprintf(magCalMsg, sizeof magCalMsg, "no compass chip"); return false; }
+  magCol.reset(); magCalibrating = true; magCalAuto = autoStop; magCalStartedAt = millis(); magCalLastK = 0; snprintf(magCalMsg, sizeof magCalMsg, "turn it every way");
+  Serial.println("MAGCAL collecting: turn the board slowly through ALL directions (flip it, stand it on every edge, spin it) for about 25 s, then send MAGDONE. Keep it away from your phone and the table's steel.");
+  return true;
+}
+// Finish: fit, check, save. Returns true if a new calibration was saved. magCalMsg tells the screen what happened.
+bool magCalFinish() {
+  magCalibrating = false; magCalAuto = false; mag::Cal nc; Serial.printf("MAGCAL collected %d well spread points\n", magCol.n);
+  magPrintCoverage();
+  { mag::Cal ls, old; bool okLS = mag::fitLS(magCol.p, magCol.n, ls), okOld = mag::fitRobust(magCol.p, magCol.n, old);   // both fits; the rounder one wins
+    if (!okLS && !okOld) { Serial.println("MAGCAL failed: too few points or the board was not turned in all directions"); snprintf(magCalMsg, sizeof magCalMsg, "FAILED: turn it more"); return false; }
+    if (okLS && (!okOld || ls.roundness <= old.roundness)) { nc = ls; Serial.printf("MAGCAL least-squares fit used: roundness %.1f%% (the older fit: %s)\n", ls.roundness * 100, okOld ? "worse" : "failed"); }
+    else { nc = old; Serial.printf("MAGCAL older fit used: roundness %.1f%% (least-squares: %s)\n", old.roundness * 100, okLS ? "not better" : "failed"); } }
+  if (nc.coverage < 0.99f || nc.roundness > 0.20f) { Serial.println("MAGCAL rejected: coverage under 99% or roundness over 20%. The previous calibration is kept. Repeat, flipping the board upside down too."); snprintf(magCalMsg, sizeof magCalMsg, "rejected: flip it too"); return false; }
+  magCal = nc; magFus.recenter(); ahrs9.resetMag(); magSave();
+  Serial.printf("MAGCAL done. roundness %.1f%% over all points, %.1f%% over the best %d (under 3%% is good, over 8%% is poor)  coverage %.0f%%  offset (%.1f %.1f %.1f) uT  field %.1f uT\n", nc.roundness * 100, nc.roundTrim * 100, nc.samples - nc.dropped, nc.coverage * 100, nc.offset.x, nc.offset.y, nc.offset.z, nc.radius);
+  Serial.print("  mean radius per octant (+x+y+z ... see the order x,y,z>0), as a fraction of the field:"); for (int o = 0; o < 8; ++o) Serial.printf(" %s%.2f", nc.octN[o] ? "" : "(none) ", nc.octN[o] ? nc.octR[o] / nc.radius : 0.0f); Serial.println();
+  if (nc.roundTrim < 0.05f && nc.roundness > 0.08f) Serial.println("  note: the best 85% of the points fit well: a few bad samples spoil the rest (a current spike, a knock). Repeat more slowly.");
+  snprintf(magCalMsg, sizeof magCalMsg, "DONE: round %.1f%%", nc.roundness * 100); return true;
+}
+// Called every frame while a MAGCAL started from the menu is running: ends it by itself.
+void magCalAutoTick(uint32_t now, int dirsReached) {
+  if (!magCalibrating || !magCalAuto) return; magCalLastK = dirsReached;
+  static uint32_t lastTry = 0; bool enough = false;
+  if (dirsReached >= 14 && magCol.n >= 60 && now - lastTry >= 700) { lastTry = now; mag::Cal t; enough = mag::fitLS(magCol.p, magCol.n, t) && t.coverage >= 0.99f && t.roundness < 0.05f; }   // a trial fit about once a second
+  bool timeout = now - magCalStartedAt > 90000;
+  if (enough || timeout) magCalFinish();
+}
 bool magCommand(const String &c) {
   if (c == "MAGSTAT") { if (magChip == MAG_NONE) { magLoad(); magInit(); } magStat = MagStat(); magStat.on = true; Serial.println("MAGSTAT: hold the board STILL for about 3 s"); return true; }
   if (c == "MAGDUMP") {   // the points the last MAGCAL used, one per line (raw uT): paste them back so the fit can be checked offline
@@ -156,21 +189,10 @@ bool magCommand(const String &c) {
   if (c == "MAGOFF") { magEnabled = false; magSave(); Serial.println("MAG yaw correction off"); return true; }
   if (c == "MAGON") { magEnabled = true; magSave(); Serial.println("MAG yaw correction on"); return true; }
   if (c == "MAGCAL" || c == "MAGDONE") {
-    if (magChip == MAG_NONE) { Serial.println("MAG no magnetometer: run I2CSCAN, check the wiring"); return true; }
-    if (!magCalibrating) { magCol.reset(); magCalibrating = true; Serial.println("MAGCAL collecting: turn the board slowly through ALL directions (flip it, stand it on every edge, spin it) for about 25 s, then send MAGDONE. Keep it away from your phone and the table's steel."); return true; }
-    magCalibrating = false; mag::Cal nc; Serial.printf("MAGCAL collected %d well spread points\n", magCol.n);
-    magPrintCoverage();
-    { mag::Cal ls, old; bool okLS = mag::fitLS(magCol.p, magCol.n, ls), okOld = mag::fitRobust(magCol.p, magCol.n, old);   // both fits; the rounder one wins
-      if (!okLS && !okOld) { Serial.println("MAGCAL failed: too few points or the board was not turned in all directions"); return true; }
-      if (okLS && (!okOld || ls.roundness <= old.roundness)) { nc = ls; Serial.printf("MAGCAL least-squares fit used: roundness %.1f%% (the older fit: %s)\n", ls.roundness * 100, okOld ? "worse" : "failed"); }
-      else { nc = old; Serial.printf("MAGCAL older fit used: roundness %.1f%% (least-squares: %s)\n", old.roundness * 100, okLS ? "not better" : "failed"); } }
-    if (nc.coverage < 0.99f || nc.roundness > 0.20f) { Serial.println("MAGCAL rejected: coverage under 99% or roundness over 20%. The previous calibration is kept. Repeat, flipping the board upside down too."); return true; }
-    magCal = nc; magFus.recenter(); ahrs9.resetMag(); magSave();
-    Serial.printf("MAGCAL done. roundness %.1f%% over all points, %.1f%% over the best %d (under 3%% is good, over 8%% is poor)  coverage %.0f%%  offset (%.1f %.1f %.1f) uT  field %.1f uT\n", nc.roundness * 100, nc.roundTrim * 100, nc.samples - nc.dropped, nc.coverage * 100, nc.offset.x, nc.offset.y, nc.offset.z, nc.radius);
-    Serial.print("  mean radius per octant (+x+y+z ... see the order x,y,z>0), as a fraction of the field:"); for (int o = 0; o < 8; ++o) Serial.printf(" %s%.2f", nc.octN[o] ? "" : "(none) ", nc.octN[o] ? nc.octR[o] / nc.radius : 0.0f); Serial.println();
-    if (nc.roundTrim < 0.05f && nc.roundness > 0.08f) Serial.println("  note: the best 85% of the points fit well: a few bad samples spoil the rest (a current spike, a knock). Repeat more slowly.");
-    if (nc.coverage < 0.99f) Serial.println("  warning: some directions were never visited; repeat and flip the board upside down too");
-    if (nc.roundness > 0.08f) Serial.println("  warning: the field is not constant when the board turns: a magnet or steel moves with the sensor, or a current changes. Move the module farther from the speaker.");
+    if (!magCalibrating) { magCalBegin(false); return true; }
+    magCalFinish();
+    if (magCal.coverage < 0.99f) Serial.println("  warning: some directions were never visited; repeat and flip the board upside down too");
+    if (magCal.roundness > 0.08f) Serial.println("  warning: the field is not constant when the board turns: a magnet or steel moves with the sensor, or a current changes. Move the module farther from the speaker.");
     return true; }
   if (c == "MAGAXIS") { if (!magCal.valid) { Serial.println("MAG calibrate first (MAGCAL)"); return true; } magAxisRunning = true; magAxisH0 = magHeadingNow; magAxisYaw = 0; Serial.println("MAGAXIS: now turn the board flat on the table by about 90 degrees counter-clockwise (seen from above), then send MAGAXISDONE"); return true; }
   if (c == "MAGAXISDONE") { magAxisRunning = false; float dh = mag::wrapPi(magHeadingNow - magAxisH0); if (fabsf(dh) < 0.6f) { Serial.printf("MAGAXIS the heading moved only %.0f deg: turn it further\n", dh * 57.3f); return true; }

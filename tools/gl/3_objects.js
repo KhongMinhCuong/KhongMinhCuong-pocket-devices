@@ -145,11 +145,9 @@ function glStreetLamp(ob,glow,pool,x,y,dirx,diry,k){const z=glMeshH(x,y),H=7,w=0
  glBox3(glow,ax-0.1,ay-0.1,z+H-0.16,ax+0.1,ay+0.1,z+H-0.08,GLAMP);                                            // a tiny soft-yellow bulb under the housing
  // The light on the ground: soft yellow, ADDED to whatever is below (road, verge, grass), so it lights the road itself. It sits 0.5 m above the terrain: above the road ribbons (0.10 .. 0.26 m),
  // below the drone. 3 rings, bright in the middle, fading to nothing at the edge.
- const R=10,rings=[[0,0.45,[84,66,28]],[0.45,1,[30,23,10]]];
+ const R=10,rings=[[0,0.45,[64,50,22]],[0.45,1,[22,17,8]]];
  for(const [r0,r1,col] of rings){for(let i=0;i<10;i++){const a0=i/10*6.2832,a1=(i+1)/10*6.2832,P=(r,a)=>{const px=ax+Math.cos(a)*r*R,py=ay+Math.sin(a)*r*R;return[px,py,glMeshH(px,py)+0.5]};
-   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}
- // HALO round the lamp head, the same look as the lantern halo: two crossed upright discs (so it reads from any side without following the camera), 8 sides, the inner one bright and the outer twice as wide and half as bright.
- const hz=z+H-0.1;for(const [ux,uy] of[[1,0],[0,1]])for(let r2=0;r2<2;r2++){const rr=1.9*(1+r2*0.9),ff=r2?0.045:0.1,cc=[255*ff,176*ff,64*ff];for(let i=0;i<8;i++){const a0=i/8*6.2832,a1=(i+1)/8*6.2832,P=(ang)=>[ax+ux*Math.cos(ang)*rr,ay+uy*Math.cos(ang)*rr,hz+Math.sin(ang)*rr];pool.tri([ax,ay,hz],P(a0),P(a1),cc)}}}
+   if(r0===0)pool.tri(P(0,0),P(r1,a0),P(r1,a1),col);else pool.quad(P(r0,a0),P(r1,a0),P(r1,a1),P(r0,a1),col)}}}
 const GLAMPS=new Map();let GLAMPS_WD=null;
 function glLampFree(x,y){if(GLAMPS_WD!==WD){GLAMPS.clear();GLAMPS_WD=WD}const cx=Math.floor(x/20),cy=Math.floor(y/20);for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){const a=GLAMPS.get((cx+i)*100003+cy+j);if(a)for(const q of a)if(Math.hypot(q[0]-x,q[1]-y)<(WD.cyber?34:20))return false}
  const k=cx*100003+cy;let a=GLAMPS.get(k);if(!a){a=[];GLAMPS.set(k,a)}a.push([x,y]);return true}
@@ -173,7 +171,7 @@ function glBuildObjects(){const P=glParams(),nh=P.nh,BS=64,geo=new Geo(60000);
  const adG=new Geo(20000);if(GLV.ads){glFree(GLV.ads);GLV.ads=null}
  const wlg=new Geo(8000);WLG=wlg;
  if(WD.real){for(let i=0;i<WD.buildings.length;i++){const h=WD.houseAt(i);if(Math.abs(h.x)<nh&&Math.abs(h.y)<nh)glHouse(geo,h,adG)}
-  for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b)}
+  for(const b of WD.sites||[])if(Math.abs(b.x)<nh&&Math.abs(b.y)<nh)glSiteBuilding(geo,b);glLvPlants(geo,null)}
  else{for(let vi=0;vi<WD.VILLAGES;vi++){const v=WD.village(vi);for(let k=0;k<v.houses;k++)glHouse(geo,WD.house(vi,k))}for(const b of BR)glBridge(geo,b)}
  WLG=null;glHedges(geo);glBridges(geo,null);
  const lg=new Geo(60000),pg=new Geo(60000);glProps(geo,lg,null);glEvents(geo,lg,null);if(GLV.lamps){glFree(GLV.lamps);GLV.lamps=null}if(GLV.pools){glFree(GLV.pools);GLV.pools=null}glRoadLamps(geo,lg,pg);
