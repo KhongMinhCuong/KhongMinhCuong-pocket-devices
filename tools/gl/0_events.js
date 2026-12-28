@@ -1,4 +1,4 @@
-// ---- Timed events. A map file may carry  "events":[{type, id, start, end, x, y, ...}]  (start/end are UTC ISO strings, e.g. "2027-03-14T17:00:00Z"; an event with neither is a TEST event and only shows when forced with the menu button or ?event=<id>).
+// ---- Timed events. A map file may carry  "events":[{type, id, start, end, x, y, ...}]  ("days":[[1,9],[10,9]] = every year on 9 Jan and 9 Oct, whole day, local time \"tz\" (default +7); or start/end as UTC ISO strings, e.g. "2027-03-14T17:00:00Z"; an event with neither is a TEST event and only shows when forced with the menu button or ?event=<id>).
 // The page decides which are active from the clock; the firmware is not involved, so an event is added or removed just by changing the map and pressing "Update maps".
 // Event types are drawn here. To add a type: write a  EVT_<type>(ob, glow, ev)  below and register it in EVT_DRAW.
 // ob = solid mesh (lit by the sun), glow = emissive mesh (bright at night). Both are the world's own meshes, so events cost nothing extra to draw.
@@ -8,10 +8,17 @@ let BOARD_UT=0,BOARD_UT_AT=0;   // last "ut" from the board (UTC seconds) and wh
 function evtNowMs(){const d=Date.now();if(d>1704067200000)return d;   // phone clock is after 2024-01-01: believe it
  if(BOARD_UT>1700000000)return BOARD_UT*1000+(performance.now()-BOARD_UT_AT);return 0}
 function evtActive(ev){const t=evtNowMs();if(EVT_FORCE===ev.id)return true;if(EVT_FORCE==='off')return false;if(!t)return false;
- if(!ev.start&&!ev.end)return false;   // no schedule yet = a test event: only the "Sự kiện" button turns it on
+ // yearly schedule: ev.days = [[month,day],...] in the local time of ev.tz (hours from UTC, default 7 = Vietnam). The event is on from 00:00 to 24:00 of each listed day, every year.
+ if(ev.days&&ev.days.length){const d=new Date(t+(ev.tz===undefined?7:ev.tz)*3600000),m=d.getUTCMonth()+1,day=d.getUTCDate();for(const q of ev.days)if(q[0]===m&&q[1]===day)return true;if(!ev.start&&!ev.end)return false}
+ if(!ev.start&&!ev.end)return false;   // no schedule = a test event: only the "Sự kiện" button turns it on
  if(ev.start&&t<Date.parse(ev.start))return false;if(ev.end&&t>Date.parse(ev.end))return false;return true}
-let EVT_FORCE=new URLSearchParams(location.search).get('event')||localStorage.getItem('evtforce')||null;   // ?event=<id> shows one event now, ?event=off hides all (for trying them out)
 function evtList(){return (WD&&WD.events)||[]}
+// DEV MODE: the "Sự kiện" button (and the ?event=<id> link) exist only for the developer. Open the page once with ?dev=1 to switch them on in this browser (it is remembered); ?dev=0 switches them off.
+// A normal user never sees either, so an event can only run by its calendar.
+const EVT_DEV=(()=>{const q=new URLSearchParams(location.search).get('dev');if(q==='1')localStorage.setItem('evtdev','1');else if(q==='0')localStorage.removeItem('evtdev');return localStorage.getItem('evtdev')==='1'})();
+document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('ev');if(b)b.style.display=EVT_DEV?'':'none'});
+if(typeof document!=='undefined'&&document.readyState!=='loading'){const b=document.getElementById('ev');if(b)b.style.display=EVT_DEV?'':'none'}
+let EVT_FORCE=(()=>{if(!EVT_DEV)return null;return new URLSearchParams(location.search).get('event')||localStorage.getItem('evtforce')||null})();   // ?event=<id> shows one event now, ?event=off hides all (for trying them out)
 // the menu button: schedule -> force the first event on now -> all off -> schedule (a way to preview an event before its date)
 function evtCycle(){const l=evtList();if(EVT_FORCE===null)EVT_FORCE=l.length?l[0].id:'off';else if(EVT_FORCE!=='off')EVT_FORCE='off';else EVT_FORCE=null;if(EVT_FORCE)localStorage.setItem('evtforce',EVT_FORCE);else localStorage.removeItem('evtforce');
  $('ev').textContent='Sự kiện: '+(EVT_FORCE===null?'theo lịch':EVT_FORCE==='off'?'tắt hết':'bật thử')}

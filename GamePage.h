@@ -7,7 +7,7 @@ const char GAME_PAGE[] = R"GAMEPAGE(<!DOCTYPE html><html lang="vi"><head><meta c
 #btn{position:fixed;left:8px;bottom:50px;display:none;flex-wrap:wrap;gap:4px;max-width:min(70vw,560px);background:#0b1520e6;padding:6px;border:1px solid #567;border-radius:8px}#btn.open{display:flex}button{font:inherit;padding:5px 8px;margin:0;background:#234c;color:#dfe;border:1px solid #567;border-radius:6px}#menu{position:fixed;left:8px;bottom:8px;width:36px;height:36px;padding:0;font-size:20px;line-height:1;opacity:.75}#hud{font-size:12px;padding:4px 7px;line-height:1.35}
 #msg{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:34px;color:#f66;text-shadow:0 0 8px #000;display:none}</style></head><body>
 <canvas id="gl"></canvas><canvas id="c"></canvas><div id="ldw" style="position:fixed;left:50%;top:44%;transform:translateX(-50%);width:min(70vw,420px);display:none;z-index:50;background:#0b1520ee;border:1px solid #567;border-radius:8px;padding:10px 12px;font-size:12px"><div id="ldt">Đang tải bản đồ…</div><div style="height:8px;margin-top:8px;background:#234;border-radius:4px;overflow:hidden"><div id="ldb" style="height:100%;width:0;background:linear-gradient(90deg,#2cffb0,#22e5ff);transition:width .12s"></div></div><div id="ldp" style="margin-top:6px;opacity:.7;text-align:right">0%</div></div><div id="hud">Đang kết nối…</div><div id="cred" style="position:fixed;right:6px;top:6px;font-size:10px;opacity:.6;max-width:50vw;text-align:right"></div><div id="bar"><div id="fill"></div><div id="hov"></div></div><div id="hovt">lơ lửng</div><div id="msg">ĐÃ RƠI</div>
-<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: thiết bị này</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="dn" title="Ngày / đêm / tự động (30 phút = 1 ngày game)">Giờ: tự động</button><button id="ev" title="Thử sự kiện: bật ngay / tắt / theo lịch">Sự kiện: theo lịch</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
+<button id="menu" aria-label="Menu">☰</button><div id="btn"><button id="fs">Toàn màn hình</button><button id="rst">Đặt lại drone</button><button id="rc">Về tâm</button><button id="gc">Hiệu chỉnh con quay</button><button id="sw">Đổi trục</button><button id="fr">Đảo roll</button><button id="fp">Đảo pitch</button><button id="fy">Đảo yaw</button><button id="so">Âm: thiết bị này</button><button id="ul">Bỏ giới hạn góc: tắt</button><button id="dn" title="Ngày / đêm / tự động (30 phút = 1 ngày game)">Giờ: tự động</button><button id="ev" title="Thử sự kiện: bật ngay / tắt / theo lịch" style="display:none">Sự kiện: theo lịch</button><button id="rt">Màu: đầy đủ</button><button id="mw">Bản đồ: nông thôn</button></div>
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);let ws,S=null,P=null,tS=0,n=0,t0=performance.now(),hz=0;const Q=[],OFFS=[],DELAY=90;   // DELAY is unused now (kept so the test pages that seed Q still load); see Interp
 // INTERP-BEGIN
@@ -567,7 +567,7 @@ const DAY_LABEL={auto:'Giờ: tự động',day:'Giờ: ban ngày',night:'Giờ:
 function dayCycle(){DAY_MODE=DAY_MODE==='auto'?'day':DAY_MODE==='day'?'night':'auto';localStorage.setItem('daymode',DAY_MODE)}
 const dayText=()=>{const h=Math.floor(DAYC.hour),m=Math.floor((DAYC.hour-h)*60);return(h<10?'0':'')+h+':'+(m<10?'0':'')+m};
 
-// ---- Timed events. A map file may carry  "events":[{type, id, start, end, x, y, ...}]  (start/end are UTC ISO strings, e.g. "2027-03-14T17:00:00Z"; an event with neither is a TEST event and only shows when forced with the menu button or ?event=<id>).
+// ---- Timed events. A map file may carry  "events":[{type, id, start, end, x, y, ...}]  ("days":[[1,9],[10,9]] = every year on 9 Jan and 9 Oct, whole day, local time \"tz\" (default +7); or start/end as UTC ISO strings, e.g. "2027-03-14T17:00:00Z"; an event with neither is a TEST event and only shows when forced with the menu button or ?event=<id>).
 // The page decides which are active from the clock; the firmware is not involved, so an event is added or removed just by changing the map and pressing "Update maps".
 // Event types are drawn here. To add a type: write a  EVT_<type>(ob, glow, ev)  below and register it in EVT_DRAW.
 // ob = solid mesh (lit by the sun), glow = emissive mesh (bright at night). Both are the world's own meshes, so events cost nothing extra to draw.
@@ -577,10 +577,17 @@ let BOARD_UT=0,BOARD_UT_AT=0;   // last "ut" from the board (UTC seconds) and wh
 function evtNowMs(){const d=Date.now();if(d>1704067200000)return d;   // phone clock is after 2024-01-01: believe it
  if(BOARD_UT>1700000000)return BOARD_UT*1000+(performance.now()-BOARD_UT_AT);return 0}
 function evtActive(ev){const t=evtNowMs();if(EVT_FORCE===ev.id)return true;if(EVT_FORCE==='off')return false;if(!t)return false;
- if(!ev.start&&!ev.end)return false;   // no schedule yet = a test event: only the "Sự kiện" button turns it on
+ // yearly schedule: ev.days = [[month,day],...] in the local time of ev.tz (hours from UTC, default 7 = Vietnam). The event is on from 00:00 to 24:00 of each listed day, every year.
+ if(ev.days&&ev.days.length){const d=new Date(t+(ev.tz===undefined?7:ev.tz)*3600000),m=d.getUTCMonth()+1,day=d.getUTCDate();for(const q of ev.days)if(q[0]===m&&q[1]===day)return true;if(!ev.start&&!ev.end)return false}
+ if(!ev.start&&!ev.end)return false;   // no schedule = a test event: only the "Sự kiện" button turns it on
  if(ev.start&&t<Date.parse(ev.start))return false;if(ev.end&&t>Date.parse(ev.end))return false;return true}
-let EVT_FORCE=new URLSearchParams(location.search).get('event')||localStorage.getItem('evtforce')||null;   // ?event=<id> shows one event now, ?event=off hides all (for trying them out)
 function evtList(){return (WD&&WD.events)||[]}
+// DEV MODE: the "Sự kiện" button (and the ?event=<id> link) exist only for the developer. Open the page once with ?dev=1 to switch them on in this browser (it is remembered); ?dev=0 switches them off.
+// A normal user never sees either, so an event can only run by its calendar.
+const EVT_DEV=(()=>{const q=new URLSearchParams(location.search).get('dev');if(q==='1')localStorage.setItem('evtdev','1');else if(q==='0')localStorage.removeItem('evtdev');return localStorage.getItem('evtdev')==='1'})();
+document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('ev');if(b)b.style.display=EVT_DEV?'':'none'});
+if(typeof document!=='undefined'&&document.readyState!=='loading'){const b=document.getElementById('ev');if(b)b.style.display=EVT_DEV?'':'none'}
+let EVT_FORCE=(()=>{if(!EVT_DEV)return null;return new URLSearchParams(location.search).get('event')||localStorage.getItem('evtforce')||null})();   // ?event=<id> shows one event now, ?event=off hides all (for trying them out)
 // the menu button: schedule -> force the first event on now -> all off -> schedule (a way to preview an event before its date)
 function evtCycle(){const l=evtList();if(EVT_FORCE===null)EVT_FORCE=l.length?l[0].id:'off';else if(EVT_FORCE!=='off')EVT_FORCE='off';else EVT_FORCE=null;if(EVT_FORCE)localStorage.setItem('evtforce',EVT_FORCE);else localStorage.removeItem('evtforce');
  $('ev').textContent='Sự kiện: '+(EVT_FORCE===null?'theo lịch':EVT_FORCE==='off'?'tắt hết':'bật thử')}
